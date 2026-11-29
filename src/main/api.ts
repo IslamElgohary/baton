@@ -112,7 +112,7 @@ export function createApi(d: ApiDeps) {
     moveTask(id: number, columnId: number, index: number) {
       const from = d.db.moveTask(id, columnId, index)
       if (from !== columnId) {
-        d.db.setTaskState(id, { auto_start: 0 }) // you moved it yourself: no auto-start (a blocked card in a ⚡ column still waits there)
+        d.db.setTaskState(id, { auto_start: 0, failure_bounces: 0 }) // you moved it yourself: no auto-start (a blocked card in a ⚡ column still waits there)
         d.runner.onEnter(id)
       }
     },

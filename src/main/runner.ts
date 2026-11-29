@@ -63,6 +63,7 @@ export function createRunner(d: RunnerDeps) {
     const task = d.db.getTask(taskId)
     if (!resume) d.db.closeOpenRuns(taskId, 'Card moved before the question was answered')
     const col = d.db.getColumn(task.column_id)
+    if (col?.is_done || col?.finish_on_enter) d.db.setTaskState(taskId, { failure_bounces: 0 })
     if (col?.trigger) d.db.enqueue(taskId, resume)
     else if (['queued', 'running', 'waiting'].includes(task.status)) d.db.setStatus(taskId, 'idle')
     changed()
@@ -266,6 +267,9 @@ export function createRunner(d: RunnerDeps) {
               summary = summary ? `${summary}\n${limitMsg}` : limitMsg
             }
           }
+          if (ok && (!to || !to.trigger || to.is_done || to.finish_on_enter)) {
+            d.db.setTaskState(taskId, { failure_bounces: 0 })
+          }
           d.db.finishRun(a.runId, ok, summary)
           if (to) {
             d.db.moveTask(taskId, to.id, Number.MAX_SAFE_INTEGER)
@@ -292,7 +296,10 @@ export function createRunner(d: RunnerDeps) {
     /** A task landed in a column (moved or created): start a new session if it has a trigger. */
     onEnter: (taskId: number) => enter(taskId, false),
     /** "Run again": continue the task's last session in its current column. */
-    retry: (taskId: number) => enter(taskId, true),
+    retry: (taskId: number) => {
+      d.db.setTaskState(taskId, { failure_bounces: 0 })
+      enter(taskId, true)
+    },
     /** Send the user's answer to the session paused on a question. */
     answer(taskId: number, text: string) {
       if (!d.db.pendingRun(taskId)) throw new Error('This task is not waiting for an answer')

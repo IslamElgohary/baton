@@ -141,3 +141,20 @@ test('openExternal forwards only http(s) links (renderer input is untrusted)', a
   }
   expect(opened).toEqual(['http://x', 'https://x/y?z'])
 })
+
+test('moveTask resets failure_bounces when moving to a different column, preserves it on same-column reorder', () => {
+  const { db, api, boardId } = setup()
+  const [colA, colB] = db.getBoard(boardId).columns
+
+  const id1 = db.createTask(boardId, colA.id, 't1')
+  db.createTask(boardId, colA.id, 't2')
+  db.setTaskState(id1, { failure_bounces: 3 })
+
+  // Reordering within the same column preserves failure_bounces
+  api.moveTask(id1, colA.id, 1)
+  expect(db.getTask(id1).failure_bounces).toBe(3)
+
+  // Moving to a different column resets failure_bounces to 0
+  api.moveTask(id1, colB.id, 0)
+  expect(db.getTask(id1).failure_bounces).toBe(0)
+})
