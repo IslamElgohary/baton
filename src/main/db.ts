@@ -76,7 +76,9 @@ const STEPS: Step[] = [
   ({ addColumn }) => {
     addColumn('tasks', 'published_at', 'TEXT')
     addColumn('tasks', 'finished_at', 'TEXT')
-  }
+  },
+  // 7: consecutive automatic onFailure bounces per task
+  ({ addColumn }) => { addColumn('tasks', 'failure_bounces', 'INTEGER NOT NULL DEFAULT 0') }
 ]
 
 /**
@@ -391,7 +393,7 @@ export function createDb(file: string) {
       branch?: string; worktree_path?: string | null
       merged_at?: string | null; merge_base?: string | null; pr_url?: string | null; finish_error?: string | null
       published_at?: string | null; finished_at?: string | null
-      auto_start?: number; attention?: Attention | null
+      auto_start?: number; attention?: Attention | null; failure_bounces?: number
     }) {
       for (const [k, v] of Object.entries(patch)) run(`UPDATE tasks SET ${k} = ? WHERE id = ?`, v, id)
     },
