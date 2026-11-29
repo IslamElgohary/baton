@@ -6,6 +6,7 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electr
 import type { NotifyKind, PushEvent } from '../shared/types'
 import { createApi } from './api'
 import { createBreakdowns } from './breakdown'
+import { createEpicWatcher } from './epic-watch'
 import { createFinisher } from './finish'
 import { createDb } from './db'
 import { createGit } from './git'
@@ -29,7 +30,7 @@ const rendererFile = join(__dirname, '../renderer/index.html')
 const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(rendererFile).href
 
 let win: BrowserWindow | null = null
-const push = (e: PushEvent) => win?.webContents.send('push', e)
+const rawPush = (e: PushEvent) => win?.webContents.send('push', e)
 
 /** Run a command (a harness's interactive sign-in) in a new terminal window. */
 async function openTerminal(argv: string[]) {
@@ -51,12 +52,14 @@ app.whenReady().then(async () => {
   await adoptLoginShellPath()
 
   const db = createDb(join(app.getPath('userData'), 'baton.db'))
+  db.recover()
   const notify = (kind: NotifyKind, title: string, body: string) => {
     if (!db.getSettings().notifications[kind]) return
     const n = new Notification({ title, body: body.slice(0, 200) })
     n.on('click', showWindow)
     n.show()
   }
+  const { push } = createEpicWatcher({ db, push: rawPush, notify })
   const git = createGit(exec)
   const resolveBin = (id: string) => {
     const h = harnesses.find((x) => x.id === id)
@@ -70,7 +73,7 @@ app.whenReady().then(async () => {
     notify,
     worktreeRoot: join(app.getPath('userData'), 'worktrees')
   })
-  const breakdowns = createBreakdowns({ db, harnesses, resolveBin, spawn, push })
+  const breakdowns = createBreakdowns({ db, harnesses, resolveBin, spawn, push, notify })
   const finisher = createFinisher({
     db, git, push, notify, isActive: runner.isActive,
     gh: async (args, cwd) => {
@@ -104,7 +107,6 @@ app.whenReady().then(async () => {
     })
   }
 
-  db.recover()
   runner.pump() // tasks still queued from the last run
   // Quit: SIGTERM all agent sessions, give them a moment, then SIGKILL what's left (they run in their own
   // process groups and would otherwise outlive the app — a full-auto agent keeps editing files).

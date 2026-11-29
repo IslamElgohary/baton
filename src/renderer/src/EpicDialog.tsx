@@ -24,6 +24,8 @@ export function EpicDialog({ epic, harnesses, act, onClose }: Props) {
   const dirty = title !== epic.title || description !== epic.description || color !== epic.color
   const prevDescription = useRef(epic.description)
 
+  useEffect(() => { if (epic.attention) act(call('seenEpic', epic.id)) }, [epic.id, epic.attention, act]) // opened: it's been seen
+
   // A brainstorm rewrites the epic description in the main process. Show it, but keep unsaved manual edits made while idle.
   useEffect(() => {
     const prev = prevDescription.current
