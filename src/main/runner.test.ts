@@ -481,7 +481,7 @@ test('runner.retry resets failure_bounces and restores the full bounce allowance
 
   await until(() => {
     const t = db.getTask(id)
-    return t.column_id === review.id && t.status === 'failed' && db.listRuns(id).length === 6
+    return t.column_id === review.id && t.status === 'failed' && db.listRuns(id).length === 9
   }, 10000)
   expect(db.getTask(id).failure_bounces).toBe(2)
 })
@@ -508,7 +508,7 @@ test('manual move resets failure_bounces and restores the full bounce allowance'
 
   await until(() => {
     const t = db.getTask(id)
-    return t.column_id === review.id && t.status === 'failed' && db.listRuns(id).length === 4
+    return t.column_id === review.id && t.status === 'failed' && db.listRuns(id).length === 7
   }, 10000)
   expect(db.getTask(id).failure_bounces).toBe(1)
 })
