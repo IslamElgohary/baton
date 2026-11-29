@@ -100,13 +100,17 @@ test('startBrainstorm and answerBreakdown delegate to the breakdown session', ()
 test('saveSettings rejects out-of-range or malformed values and drops unknown keys', () => {
   const { api, db } = setup()
   const notifications = { question: true, done: false, failed: true, finished: false }
-  const ok = { maxConcurrency: 2, idleTimeoutMin: 5, maxTurns: 4, binPaths: { fake: '/bin/x' }, notifications }
-  for (const bad of [{ ...ok, maxConcurrency: NaN }, { ...ok, maxConcurrency: 0 }, { ...ok, maxTurns: 1.5 }, { ...ok, binPaths: { fake: 1 } },
+  const ok = { maxConcurrency: 2, idleTimeoutMin: 5, maxTurns: 4, maxFailureBounces: 3, binPaths: { fake: '/bin/x' }, notifications }
+  for (const bad of [{ ...ok, maxConcurrency: NaN }, { ...ok, maxConcurrency: 0 }, { ...ok, maxTurns: 1.5 },
+    { ...ok, maxFailureBounces: -1 }, { ...ok, maxFailureBounces: 1.5 }, { ...ok, maxFailureBounces: 51 },
+    { ...ok, maxFailureBounces: NaN }, { ...ok, maxFailureBounces: '3' }, { ...ok, binPaths: { fake: 1 } },
     { ...ok, notifications: null }, { ...ok, notifications: { ...notifications, done: 'no' } }, { ...ok, notifications: { question: true } }, null]) {
     expect(() => api.saveSettings(bad as never)).toThrow(/Invalid settings/)
   }
   api.saveSettings({ ...ok, extra: 'x', notifications: { ...notifications, extra: true } } as never)
   expect(db.getSettings()).toEqual(ok)
+  api.saveSettings({ ...ok, maxFailureBounces: 0 })
+  expect(db.getSettings().maxFailureBounces).toBe(0)
 })
 
 test('seenTask clears the attention mark', () => {

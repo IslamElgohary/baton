@@ -173,6 +173,8 @@ export interface Settings {
   idleTimeoutMin: number
   /** Turns per session before giving up when the agent never reports [DONE]/[FAILED]. */
   maxTurns: number
+  /** Max automatic onFailure bounces before stopping (0 disables automatic bouncing). */
+  maxFailureBounces: number
   binPaths: Record<string, string>
   notifications: Record<NotifyKind, boolean>
 }

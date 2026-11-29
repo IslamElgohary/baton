@@ -293,3 +293,10 @@ test('setTaskState sets and clears published_at and finished_at', () => {
   db.setTaskState(task, { published_at: null, finished_at: null })
   expect(db.getTask(task)).toMatchObject({ published_at: null, finished_at: null })
 })
+
+test('getSettings defaults maxFailureBounces to 3 on fresh and legacy databases', () => {
+  const { db } = setup()
+  expect(db.getSettings().maxFailureBounces).toBe(3)
+  db.saveSettings({ maxConcurrency: 2, idleTimeoutMin: 5, maxTurns: 4, binPaths: {}, notifications: { question: true, done: true, failed: true, finished: true } } as never)
+  expect(db.getSettings().maxFailureBounces).toBe(3)
+})
