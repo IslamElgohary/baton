@@ -3,6 +3,17 @@ import type { ExecResult } from './harnesses/types'
 
 type Exec = (bin: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => Promise<ExecResult>
 
+export interface DiffOpts {
+  ignoreWhitespace?: boolean
+  maxChars?: number
+}
+
+const DEFAULT_MAX_DIFF_CHARS = 100_000
+
+function capDiff(out: string, maxChars = DEFAULT_MAX_DIFF_CHARS): string {
+  return out.length > maxChars ? out.slice(0, maxChars) + '\n… (diff truncated)' : out || '(no changes)'
+}
+
 export function createGit(exec: Exec) {
   // Untranslated git messages: some results are read from its output ("Already up to date", "CONFLICT"…).
   // Built per call: the login-shell PATH is adopted after this module loads, and git, its credential
@@ -33,16 +44,19 @@ export function createGit(exec: Exec) {
     branches: async (repo: string) =>
       (await git(repo, 'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads')).stdout.split('\n').filter(Boolean),
     /** Changes in `dir` since it branched off `base`: committed + uncommitted, plus untracked file names. */
-    async diff(dir: string, base: string): Promise<string> {
+    async diff(dir: string, base: string, opts?: DiffOpts): Promise<string> {
+      const flags = ['--no-ext-diff', ...(opts?.ignoreWhitespace ? ['-w'] : [])]
       const mb = (await git(dir, 'merge-base', base, 'HEAD')).stdout.trim() || base
-      const d = (await git(dir, 'diff', mb)).stdout
+      const d = (await git(dir, 'diff', ...flags, mb)).stdout
       const untracked = (await git(dir, 'ls-files', '--others', '--exclude-standard')).stdout.trim()
       const out = d + (untracked ? `\nNew untracked files:\n${untracked}\n` : '')
-      return out.length > 100_000 ? out.slice(0, 100_000) + '\n… (diff truncated)' : out || '(no changes)'
+      return capDiff(out, opts?.maxChars)
     },
     /** Changes on `branch` since it left `base` (for tasks whose worktree was removed). */
-    diffBranch: async (repo: string, base: string, branch: string) =>
-      (await git(repo, 'diff', `${base}...${branch}`)).stdout.slice(0, 100_000) || '(no changes)',
+    diffBranch: async (repo: string, base: string, branch: string, opts?: DiffOpts) => {
+      const flags = ['--no-ext-diff', ...(opts?.ignoreWhitespace ? ['-w'] : [])]
+      return capDiff((await git(repo, 'diff', ...flags, `${base}...${branch}`)).stdout, opts?.maxChars)
+    },
     isDirty: async (dir: string) => (await git(dir, 'status', '--porcelain')).stdout.trim() !== '',
     /** Commit everything in `dir` (used for a finished blocker's leftover uncommitted work). */
     async commitAll(dir: string, message: string): Promise<void> {
@@ -84,8 +98,10 @@ export function createGit(exec: Exec) {
       (await git(repo, 'ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${branch}`)).code !== 2,
     mergeBase: async (repo: string, a: string, b: string) => (await git(repo, 'merge-base', a, b)).stdout.trim(),
     /** `git diff from to` (e.g. a merged task: from its recorded merge-base to its branch). */
-    diffRange: async (repo: string, from: string, to: string) =>
-      (await git(repo, 'diff', from, to)).stdout.slice(0, 100_000) || '(no changes)',
+    diffRange: async (repo: string, from: string, to: string, opts?: DiffOpts) => {
+      const flags = ['--no-ext-diff', ...(opts?.ignoreWhitespace ? ['-w'] : [])]
+      return capDiff((await git(repo, 'diff', ...flags, from, to)).stdout, opts?.maxChars)
+    },
     /** Is `a` already contained in `b`? */
     isAncestor: async (repo: string, a: string, b: string) => (await git(repo, 'merge-base', '--is-ancestor', a, b)).code === 0,
     async push(repo: string, branch: string): Promise<void> {

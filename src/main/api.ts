@@ -136,13 +136,16 @@ export function createApi(d: ApiDeps) {
     finishTask: (id: number) => d.finisher.finish(id),
     removeWorktree: (id: number) => d.finisher.cleanup(id),
     /** The task's changes vs the base branch (from its worktree, or its branch once the worktree is gone). */
-    async getChanges(id: number): Promise<string> {
+    async getChanges(id: number, ignoreWhitespace = false): Promise<string> {
+      const opts = { ignoreWhitespace, maxChars: 1_000_000 }
       const t = d.db.getTask(id)
       const { board } = d.db.getBoard(t.board_id)
-      if (t.worktree_path && existsSync(t.worktree_path)) return d.git.diff(t.worktree_path, board.base_branch)
+      if (t.worktree_path && existsSync(t.worktree_path)) return d.git.diff(t.worktree_path, board.base_branch, opts)
       if (!t.branch) return '(no branch yet)'
       // After a local merge base...branch is empty: diff from where the branch left base instead.
-      return t.merge_base ? d.git.diffRange(board.repo_path, t.merge_base, t.branch) : d.git.diffBranch(board.repo_path, board.base_branch, t.branch)
+      return t.merge_base
+        ? d.git.diffRange(board.repo_path, t.merge_base, t.branch, opts)
+        : d.git.diffBranch(board.repo_path, board.base_branch, t.branch, opts)
     },
     openPr(id: number) {
       const url = d.db.getTask(id).pr_url
