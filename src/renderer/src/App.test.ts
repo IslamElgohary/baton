@@ -51,6 +51,7 @@ function makeTask(overrides: Partial<Task> & Pick<Task, 'id' | 'column_id' | 'ep
     status: 'idle',
     branch: null,
     pr_url: null,
+    pr_number: null,
     merged_at: null,
     published_at: null,
     finished_at: null,
@@ -67,6 +68,7 @@ function makeTask(overrides: Partial<Task> & Pick<Task, 'id' | 'column_id' | 'ep
     failure_bounces: 0,
     harness: null,
     model: null,
+    pr_comment_drafts: null,
     ...overrides,
   }
 }

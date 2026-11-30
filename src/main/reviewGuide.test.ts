@@ -1,8 +1,9 @@
 import { describe, expect, test, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import type { PrContext, Task } from '../shared/types'
+import type { Task } from '../shared/types'
 import type { Harness } from './harnesses/types'
+import type { PrContext } from './prs'
 import { createReviewGuides, REVIEW_ARTIFACT, REVIEW_GUIDE_SECTIONS, reviewGuidePrompt } from './reviewGuide'
 
 function makeFakeHarness(): Harness {
@@ -10,7 +11,8 @@ function makeFakeHarness(): Harness {
     id: 'fake',
     name: 'Fake',
     bin: 'fake',
-    models: [{ id: 'm1', name: 'M1' }],
+    loginArgs: [],
+    probe: async () => ({ version: null, loggedIn: true, detail: '', models: [] }),
     sessionArgs: () => [],
     encodeTurn: (text) => text,
     parser: () => ({
@@ -55,7 +57,7 @@ const sampleContext: PrContext = {
   files: ['src/main/reviewGuide.ts'],
   comments: [{ author: 'alice', body: 'Looks promising' }],
   reviews: [{ author: 'bob', state: 'COMMENTED', body: 'Check edge cases' }],
-  checks: 'pass',
+  checks: 'passing',
   diff: 'diff --git a/src/main/reviewGuide.ts b/src/main/reviewGuide.ts',
   diffTruncated: false
 }
@@ -79,7 +81,7 @@ describe('reviewGuidePrompt', () => {
 describe('createReviewGuides', () => {
   test('runs read-only session and saves review.md artifact', async () => {
     const artifacts = new Map<string, string>()
-    const task: Task = {
+    const task = {
       id: 1,
       board_id: 1,
       column_id: 1,
@@ -97,7 +99,7 @@ describe('createReviewGuides', () => {
       blocked_by: [],
       pending_question: null,
       created_at: ''
-    }
+    } as unknown as Task
 
     const guides = createReviewGuides({
       db: {

@@ -1,5 +1,5 @@
-import type { PrContext } from '../shared/types'
-import type { DB } from './db'
+import type { PrContext } from './prs'
+import type { Db } from './db'
 import type { Git } from './git'
 import type { Harness } from './harnesses/types'
 import type { Prs } from './prs'
@@ -68,7 +68,7 @@ Then end with [DONE].`
 }
 
 export interface ReviewGuideDeps {
-  db: DB
+  db: Db
   git: Git
   prs: Prs
   harnesses: Harness[]
@@ -116,7 +116,6 @@ export function createReviewGuides(d: ReviewGuideDeps) {
 
       const beforeHead = await d.git.headSha(worktreePath)
       let savedArtifact = false
-      let failedError: string | null = null
 
       const session = startSession({
         harness,
@@ -126,10 +125,10 @@ export function createReviewGuides(d: ReviewGuideDeps) {
         permission: 'read',
         firstTurn: reviewGuidePrompt(context),
         maxTurns: 1,
+        idleTimeoutMin: 10,
         spawn: d.spawn,
-        onEvent: (e) => {
-          if (e.kind === 'error') failedError = e.text
-        },
+        onEvent: () => {},
+        onSessionId: () => {},
         onArtifact: (a) => {
           if (a.name === REVIEW_ARTIFACT) {
             d.db.upsertArtifact(task.id, REVIEW_ARTIFACT, a.content)
@@ -138,7 +137,7 @@ export function createReviewGuides(d: ReviewGuideDeps) {
         }
       })
 
-      await session.done
+      const marker = await session.result
       const dirty = await d.git.isDirty(worktreePath)
       const afterHead = await d.git.headSha(worktreePath)
 
@@ -149,8 +148,8 @@ export function createReviewGuides(d: ReviewGuideDeps) {
         )
       }
 
-      if (failedError) {
-        throw new Error(failedError)
+      if (marker.type === 'failed') {
+        throw new Error(marker.text)
       }
 
       if (!savedArtifact) {

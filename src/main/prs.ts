@@ -11,7 +11,7 @@ import type {
   PrSummary,
   Task
 } from '../shared/types'
-import type { DB } from './db'
+import type { Db } from './db'
 import type { Git } from './git'
 import type { ExecResult } from './harnesses/types'
 
@@ -297,8 +297,8 @@ export function applyPrCommentDraftPatch(
 
 export function createPrs(d: {
   gh: GhRunner
-  db?: Pick<DB, 'getBoard' | 'findTaskByPr' | 'createTask' | 'setTaskState' | 'getTask'> &
-    Partial<Pick<DB, 'setPrCommentDrafts'>>
+  db?: Pick<Db, 'getBoard' | 'findTaskByPr' | 'createTask' | 'setTaskState' | 'getTask'> &
+    Partial<Pick<Db, 'setPrCommentDrafts'>>
   git?: Pick<Git, 'fetchPrHead' | 'ensureWorktree'>
   worktreeRoot?: string
 }) {
@@ -468,7 +468,7 @@ export function createPrs(d: {
 
       const next = drafts.slice()
       try {
-        const htmlUrl = await this.postComment(board.repo_path, task.pr_number, draft)
+        const htmlUrl = await this.postComment(board.board.repo_path, task.pr_number, draft)
         next[index] = { ...draft, status: 'posted', url: htmlUrl || undefined, error: undefined }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)

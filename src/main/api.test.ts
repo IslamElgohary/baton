@@ -61,7 +61,7 @@ test('deleteBoard stops the breakdown sessions of its epics', async () => {
     db, harnesses: [fake],
     runner: { forget: () => {} } as never,
     breakdowns: { stop: (id: number) => stopped.push(id) } as never,
-    finisher: { cleanup: async () => {} } as never,
+    finisher: { cleanup: async () => {} } as never, prs: {} as never,
     git: {} as never, exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
     pickDirectory: async () => null, openPath: async () => {}, openExternal: async () => {}, openTerminal: async () => {}
   })
@@ -81,7 +81,7 @@ test('startBrainstorm and answerBreakdown delegate to the breakdown session', ()
       startBrainstorm: (...a: unknown[]) => started.push(a),
       answer: (...a: unknown[]) => answers.push(a)
     } as never,
-    finisher: {} as never, git: {} as never,
+    finisher: {} as never, prs: {} as never, git: {} as never,
     exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
     pickDirectory: async () => null, openPath: async () => {}, openExternal: async () => {}, openTerminal: async () => {}
   })
@@ -126,7 +126,7 @@ test('openExternal forwards only http(s) links (renderer input is untrusted)', a
   const db = createDb(':memory:')
   const api = createApi({
     db, harnesses: [fake],
-    runner: {} as never, breakdowns: {} as never, finisher: {} as never, git: {} as never,
+    runner: {} as never, breakdowns: {} as never, finisher: {} as never, prs: {} as never, git: {} as never,
     exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
     pickDirectory: async () => null, openPath: async () => {},
     openExternal: async (url: string) => { opened.push(url) }, openTerminal: async () => {}
@@ -194,10 +194,10 @@ test('openPrSession reuses the card on second call without spawning a second see
       }
     } as never,
     git: {} as never,
+    exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
+    pickDirectory: async () => null, openPath: async () => {},
     openTerminal: async () => {},
-    openExternal: async () => {},
-    pickDirectory: async () => null,
-    probeHarnesses: async () => []
+    openExternal: async () => {}
   })
 
   const first = await api.openPrSession(boardId, 7, 'fake', 'custom-model')

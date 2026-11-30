@@ -240,7 +240,7 @@ function fakeDb(existingTask?: Task) {
         description,
         branch: null,
         worktree_path: null,
-        status: 'todo',
+        status: 'idle',
         artifacts: 0,
         blocked_by: [],
         blocked: false,
@@ -254,7 +254,11 @@ function fakeDb(existingTask?: Task) {
         finished_at: null,
         harness: null,
         model: null,
-        attention: null
+        attention: null,
+        finish_error: null,
+        archived_at: null,
+        failure_bounces: 0,
+        pr_comment_drafts: null
       })
       return id
     },
@@ -361,7 +365,7 @@ describe('getPrContext', () => {
       description: 'desc',
       branch: 'fix/login',
       worktree_path: '/tmp/wt/99',
-      status: 'todo',
+      status: 'idle',
       artifacts: 0,
       blocked_by: [],
       blocked: false,
@@ -375,7 +379,11 @@ describe('getPrContext', () => {
       finished_at: null,
       harness: null,
       model: null,
-      attention: null
+      attention: null,
+      finish_error: null,
+      archived_at: null,
+      failure_bounces: 0,
+      pr_comment_drafts: null
     })
     const { gh, calls } = fakeGh(() => ({ code: 0, stdout: '', stderr: '' }))
     const prs = createPrs({ gh, db, git: fakeGit() })

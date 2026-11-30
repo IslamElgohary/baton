@@ -411,7 +411,7 @@ export function createDb(file: string) {
       for (const [k, v] of Object.entries(patch)) run(`UPDATE tasks SET ${k} = ? WHERE id = ?`, v, id)
     },
     findTaskByPr(boardId: number, prNumber: number): Task | undefined {
-      const row = get<RawTask>('SELECT * FROM tasks WHERE board_id = ? AND pr_number = ? LIMIT 1', boardId, prNumber)
+      const row = get<{ id: number }>('SELECT * FROM tasks WHERE board_id = ? AND pr_number = ? LIMIT 1', boardId, prNumber)
       return row ? this.getTask(row.id) : undefined
     },
     setPrCommentDrafts(taskId: number, drafts: PrCommentDraft[] | null) {
@@ -503,6 +503,17 @@ export function createDb(file: string) {
         a.task_id, a.run_id, a.column_id, a.name, a.content)
     },
     listArtifacts: (taskId: number) => all<Artifact>('SELECT * FROM artifacts WHERE task_id = ? ORDER BY name', taskId),
+    /** Save an artifact that isn't tied to a session run (e.g. a generated review guide); reuses the task's latest run. */
+    upsertArtifact(taskId: number, name: string, content: string) {
+      const task = mustTask(taskId)
+      const runId = get<{ id: number }>('SELECT id FROM runs WHERE task_id = ? ORDER BY id DESC LIMIT 1', taskId)?.id ??
+        Number(run("INSERT INTO runs (task_id, column_id, harness, model, prompt) VALUES (?, ?, ?, ?, '')",
+          taskId, task.column_id, task.harness ?? '', task.model ?? '').lastInsertRowid)
+      run(`INSERT INTO artifacts (task_id, run_id, column_id, name, content) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(task_id, name) DO UPDATE SET content = excluded.content, run_id = excluded.run_id,
+             column_id = excluded.column_id, updated_at = datetime('now')`,
+        taskId, runId, task.column_id, name, content)
+    },
 
     lastSummary(taskId: number): string {
       return get<{ summary: string }>('SELECT summary FROM runs WHERE task_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1',

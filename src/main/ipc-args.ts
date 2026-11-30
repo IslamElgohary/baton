@@ -86,6 +86,7 @@ export const ARGS: { [K in keyof Api]: Check[] } = {
   listPrs: [id, opt(patch({ includeClosed: bool }))],
   getPrContext: [id, id],
   openPrSession: [id, id, str, str],
+  startReviewGuide: [id, id, shape({ harness: str, model: str })],
   updatePrCommentDraft: [id, str, patch({ body: str, status: oneOf('draft', 'approved', 'posted', 'discarded') })],
   postPrComment: [id, str],
   postAllPrComments: [id]
