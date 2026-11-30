@@ -531,3 +531,172 @@ describe('DB persistence for PR comment drafts', () => {
     }
   })
 })
+
+describe('posting PR comment drafts via gh', () => {
+  it('posts a general approved draft, stores url, and marks posted', async () => {
+    const calls: string[][] = []
+    const dir = mkdtempSync(join(tmpdir(), 'baton-prs-post-'))
+    try {
+      const db = createDb(join(dir, 'test.db'))
+      const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'claude')
+      const { columns } = db.getBoard(boardId)
+      const taskId = db.createTask(boardId, columns[0].id, 'PR #42') as unknown as number
+      db.setTaskState(taskId, { pr_number: 42 })
+      db.setPrCommentDrafts(taskId, [
+        { id: 'g1', kind: 'general', body: 'Looks good overall', status: 'approved' }
+      ])
+
+      const prs = createPrs({
+        db,
+        gh: async (args) => {
+          calls.push(args)
+          return { code: 0, stdout: 'https://github.com/o/r/pull/42#issuecomment-123\n', stderr: '' }
+        }
+      })
+
+      await prs.postTaskComment(taskId, 'g1')
+      expect(calls).toEqual([['pr', 'comment', '42', '--body', 'Looks good overall']])
+      const updated = db.getTask(taskId).pr_comment_drafts!
+      expect(updated[0]).toMatchObject({
+        id: 'g1',
+        status: 'posted',
+        url: 'https://github.com/o/r/pull/42#issuecomment-123'
+      })
+      expect(updated[0].error).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('posts an inline approved draft with fresh head sha, stores html_url, and marks posted', async () => {
+    const calls: string[][] = []
+    let sha = 'sha-first-111'
+    const dir = mkdtempSync(join(tmpdir(), 'baton-prs-inline-'))
+    try {
+      const db = createDb(join(dir, 'test.db'))
+      const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'claude')
+      const { columns } = db.getBoard(boardId)
+      const taskId = db.createTask(boardId, columns[0].id, 'PR #7') as unknown as number
+      db.setTaskState(taskId, { pr_number: 7 })
+      db.setPrCommentDrafts(taskId, [
+        { id: 'i1', kind: 'inline', path: 'src/a.ts', line: 12, side: 'LEFT', body: 'Fix null check', status: 'approved' },
+        { id: 'i2', kind: 'inline', path: 'src/b.ts', line: 5, body: 'Rename var', status: 'approved' }
+      ])
+
+      const prs = createPrs({
+        db,
+        gh: async (args) => {
+          calls.push(args)
+          if (args[0] === 'pr' && args[1] === 'view') {
+            return { code: 0, stdout: JSON.stringify({ headRefOid: sha }), stderr: '' }
+          }
+          return {
+            code: 0,
+            stdout: JSON.stringify({ html_url: `https://github.com/o/r/pull/7#discussion_r_${sha}` }),
+            stderr: ''
+          }
+        }
+      })
+
+      await prs.postTaskComment(taskId, 'i1')
+      sha = 'sha-second-222'
+      await prs.postTaskComment(taskId, 'i2')
+
+      expect(calls).toEqual([
+        ['pr', 'view', '7', '--json', 'headRefOid'],
+        [
+          'api',
+          'repos/{owner}/{repo}/pulls/7/comments',
+          '-f',
+          'body=Fix null check',
+          '-f',
+          'commit_id=sha-first-111',
+          '-f',
+          'path=src/a.ts',
+          '-F',
+          'line=12',
+          '-f',
+          'side=LEFT'
+        ],
+        ['pr', 'view', '7', '--json', 'headRefOid'],
+        [
+          'api',
+          'repos/{owner}/{repo}/pulls/7/comments',
+          '-f',
+          'body=Rename var',
+          '-f',
+          'commit_id=sha-second-222',
+          '-f',
+          'path=src/b.ts',
+          '-F',
+          'line=5',
+          '-f',
+          'side=RIGHT'
+        ]
+      ])
+
+      const updated = db.getTask(taskId).pr_comment_drafts!
+      expect(updated[0]).toMatchObject({
+        id: 'i1',
+        status: 'posted',
+        url: 'https://github.com/o/r/pull/7#discussion_r_sha-first-111'
+      })
+      expect(updated[1]).toMatchObject({
+        id: 'i2',
+        status: 'posted',
+        url: 'https://github.com/o/r/pull/7#discussion_r_sha-second-222'
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses non-approved drafts without calling gh', async () => {
+    const calls: string[][] = []
+    const prs = createPrs({
+      gh: async (args) => {
+        calls.push(args)
+        return { code: 0, stdout: '', stderr: '' }
+      }
+    })
+
+    for (const status of ['draft', 'posted', 'discarded'] as const) {
+      await expect(
+        prs.postComment('/tmp/repo', 1, { id: 'x', kind: 'general', body: 'hi', status })
+      ).rejects.toThrow(/must be 'approved'/)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('keeps draft approved and surfaces gh error on failure', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'baton-prs-err-'))
+    try {
+      const db = createDb(join(dir, 'test.db'))
+      const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'claude')
+      const { columns } = db.getBoard(boardId)
+      const taskId = db.createTask(boardId, columns[0].id, 'PR #9') as unknown as number
+      db.setTaskState(taskId, { pr_number: 9 })
+      db.setPrCommentDrafts(taskId, [
+        { id: 'i1', kind: 'inline', path: 'src/a.ts', line: 999, body: 'Out of diff', status: 'approved' }
+      ])
+
+      const prs = createPrs({
+        db,
+        gh: async (args) => {
+          if (args[0] === 'pr' && args[1] === 'view') {
+            return { code: 0, stdout: JSON.stringify({ headRefOid: 'abc123' }), stderr: '' }
+          }
+          return { code: 1, stdout: '', stderr: 'gh: Line could not be resolved (HTTP 422)' }
+        }
+      })
+
+      await prs.postTaskComment(taskId, 'i1')
+      const updated = db.getTask(taskId).pr_comment_drafts!
+      expect(updated[0].status).toBe('approved')
+      expect(updated[0].url).toBeUndefined()
+      expect(updated[0].error).toContain('Line could not be resolved')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

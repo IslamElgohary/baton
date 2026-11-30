@@ -85,7 +85,9 @@ export const ARGS: { [K in keyof Api]: Check[] } = {
   listPrs: [id, opt(patch({ includeClosed: bool }))],
   getPrContext: [id, id],
   openPrSession: [id, id, str, str],
-  updatePrCommentDraft: [id, str, patch({ body: str, status: oneOf('draft', 'approved', 'posted', 'discarded') })]
+  updatePrCommentDraft: [id, str, patch({ body: str, status: oneOf('draft', 'approved', 'posted', 'discarded') })],
+  postPrComment: [id, str],
+  postAllPrComments: [id]
 }
 
 /** Throws unless `name` is an API method and `args` pass its checks (no extra arguments). */

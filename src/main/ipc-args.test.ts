@@ -19,6 +19,8 @@ test('valid calls pass', () => {
   expect(() => checkArgs('updatePrCommentDraft', [1, 'draft-1', { body: 'Updated' }])).not.toThrow()
   expect(() => checkArgs('updatePrCommentDraft', [1, 'draft-1', { status: 'approved' }])).not.toThrow()
   expect(() => checkArgs('updatePrCommentDraft', [1, 'draft-1', { body: 'Updated', status: 'discarded' }])).not.toThrow()
+  expect(() => checkArgs('postPrComment', [1, 'draft-1'])).not.toThrow()
+  expect(() => checkArgs('postAllPrComments', [1])).not.toThrow()
 })
 
 test('malformed calls are rejected before reaching the method', () => {
@@ -43,7 +45,12 @@ test('malformed calls are rejected before reaching the method', () => {
     ['updatePrCommentDraft', [1, 123, { body: 'x' }]],
     ['updatePrCommentDraft', [1, 'd1', { status: 'invalid' }]],
     ['updatePrCommentDraft', [1, 'd1', { extra: true }]],
-    ['updatePrCommentDraft', [1, 'd1']]
+    ['updatePrCommentDraft', [1, 'd1']],
+    ['postPrComment', [0, 'd1']],
+    ['postPrComment', [1, 123]],
+    ['postPrComment', [1]],
+    ['postAllPrComments', [0]],
+    ['postAllPrComments', ['1']]
   ]
   for (const [name, args] of bad) expect(() => checkArgs(name, args), `${name} ${JSON.stringify(args).slice(0, 60)}`).toThrow(/Invalid arguments/)
   expect(() => checkArgs('toString', [])).toThrow(/Unknown method/)

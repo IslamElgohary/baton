@@ -284,13 +284,14 @@ export function applyPrCommentDraftPatch(
 
   if (updated === drafts[index]) return drafts
   const next = drafts.slice()
-  next[index] = updated
+  next[index] = { ...updated, error: undefined }
   return next
 }
 
 export function createPrs(d: {
   gh: GhRunner
-  db?: Pick<DB, 'getBoard' | 'findTaskByPr' | 'createTask' | 'setTaskState' | 'getTask'>
+  db?: Pick<DB, 'getBoard' | 'findTaskByPr' | 'createTask' | 'setTaskState' | 'getTask'> &
+    Partial<Pick<DB, 'setPrCommentDrafts'>>
   git?: Pick<Git, 'fetchPrHead' | 'ensureWorktree'>
   worktreeRoot?: string
 }) {
@@ -396,6 +397,75 @@ export function createPrs(d: {
         seedPrompt,
         reused: false
       }
+    },
+
+    async postComment(repoPath: string, prNumber: number, draft: PrCommentDraft): Promise<string> {
+      if (draft.status !== 'approved') {
+        throw new Error(`Cannot post PR comment draft with status '${draft.status}' (must be 'approved')`)
+      }
+
+      if (draft.kind === 'general') {
+        const r = await d.gh(['pr', 'comment', String(prNumber), '--body', draft.body], repoPath)
+        if (r.code !== 0) throw mapGhError(r)
+        return r.stdout.trim()
+      }
+
+      if (!draft.path || draft.line == null) {
+        throw new Error('Inline PR comment draft requires path and line')
+      }
+
+      const viewRes = await d.gh(['pr', 'view', String(prNumber), '--json', 'headRefOid'], repoPath)
+      if (viewRes.code !== 0) throw mapGhError(viewRes)
+      const headSha = (JSON.parse(viewRes.stdout) as { headRefOid: string }).headRefOid
+      if (!headSha) throw new Error('Could not determine PR head SHA')
+
+      const r = await d.gh(
+        [
+          'api',
+          `repos/{owner}/{repo}/pulls/${prNumber}/comments`,
+          '-f',
+          `body=${draft.body}`,
+          '-f',
+          `commit_id=${headSha}`,
+          '-f',
+          `path=${draft.path}`,
+          '-F',
+          `line=${draft.line}`,
+          '-f',
+          `side=${draft.side ?? 'RIGHT'}`
+        ],
+        repoPath
+      )
+      if (r.code !== 0) throw mapGhError(r)
+      const parsed = JSON.parse(r.stdout) as { html_url?: string }
+      return parsed.html_url ?? ''
+    },
+
+    async postTaskComment(taskId: number, draftId: string): Promise<void> {
+      if (!d.db) throw new Error('db is required for postTaskComment')
+      const task = d.db.getTask(taskId)
+      if (!task) throw new Error(`Task ${taskId} not found`)
+      if (task.pr_number == null) throw new Error(`Task ${taskId} is not linked to a PR`)
+      const board = d.db.getBoard(task.board_id)
+      if (!board) throw new Error(`Board ${task.board_id} not found`)
+
+      const drafts: PrCommentDraft[] = task.pr_comment_drafts ?? []
+      const index = drafts.findIndex((item) => item.id === draftId)
+      if (index === -1) throw new Error(`PR comment draft '${draftId}' not found`)
+      const draft = drafts[index]
+      if (draft.status !== 'approved') {
+        throw new Error(`Cannot post PR comment draft with status '${draft.status}' (must be 'approved')`)
+      }
+
+      const next = drafts.slice()
+      try {
+        const htmlUrl = await this.postComment(board.repo_path, task.pr_number, draft)
+        next[index] = { ...draft, status: 'posted', url: htmlUrl || undefined, error: undefined }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        next[index] = { ...draft, status: 'approved', error: message }
+      }
+      d.db.setPrCommentDrafts?.(taskId, next)
     }
   }
 }
