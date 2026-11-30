@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream'
 import type { Task } from '../shared/types'
 import type { Harness } from './harnesses/types'
 import type { PrContext } from './prs'
-import { createReviewGuides, REVIEW_ARTIFACT, REVIEW_GUIDE_SECTIONS, reviewGuidePrompt } from './reviewGuide'
+import { createReviewGuides, REVIEW_ARTIFACT, reviewGuidePrompt } from './reviewGuide'
 
 function makeFakeHarness(): Harness {
   return {
@@ -63,7 +63,7 @@ const sampleContext: PrContext = {
 }
 
 describe('reviewGuidePrompt', () => {
-  test('includes PR context and all required section headings', () => {
+  test('includes PR context and asks for a step-based JSON guide', () => {
     const prompt = reviewGuidePrompt(sampleContext)
     expect(prompt).toContain('#42')
     expect(prompt).toContain('Add review guide')
@@ -72,14 +72,14 @@ describe('reviewGuidePrompt', () => {
     expect(prompt).toContain('diff --git')
     expect(prompt).toContain('alice: Looks promising')
     expect(prompt).toContain('bob (COMMENTED): Check edge cases')
-    for (const heading of REVIEW_GUIDE_SECTIONS) {
-      expect(prompt).toContain(heading)
-    }
+    expect(prompt).toContain(REVIEW_ARTIFACT)
+    expect(prompt).toContain('"steps"')
+    expect(prompt).toContain('READ-ONLY MODE')
   })
 })
 
 describe('createReviewGuides', () => {
-  test('runs read-only session and saves review.md artifact', async () => {
+  test('runs read-only session and saves review-guide.json artifact', async () => {
     const artifacts = new Map<string, string>()
     const task = {
       id: 1,
@@ -119,12 +119,12 @@ describe('createReviewGuides', () => {
       } as never,
       harnesses: [makeFakeHarness()],
       resolveBin: () => '/usr/bin/fake',
-      spawn: makeFakeSpawn(`<artifact name="review.md">\n## Overview\nGreat PR\n</artifact>\n[DONE]`)
+      spawn: makeFakeSpawn(`<artifact name="review-guide.json">{"summary":"Great PR","steps":[{"id":"step-1","title":"Read it","description":"d","files":[],"comments":[]}]}</artifact>\n[DONE]`)
     })
 
     const res = await guides.start(1, 42, { harness: 'fake', model: 'm1' })
     expect(res).toEqual({ taskId: 1, artifact: REVIEW_ARTIFACT })
-    expect(artifacts.get('review.md')).toContain('## Overview')
+    expect(artifacts.get('review-guide.json')).toContain('"steps"')
   })
 
   test('rejects and resets if worktree is dirty or HEAD moved', async () => {
@@ -155,15 +155,15 @@ describe('createReviewGuides', () => {
       } as never,
       harnesses: [makeFakeHarness()],
       resolveBin: () => '/usr/bin/fake',
-      spawn: makeFakeSpawn(`<artifact name="review.md">ok</artifact>\n[DONE]`)
+      spawn: makeFakeSpawn(`<artifact name="review-guide.json">ok</artifact>\n[DONE]`)
     })
 
     await expect(guides.start(1, 42, { harness: 'fake', model: 'm1' })).rejects.toThrow(/Read-only violation/)
     expect(resetHard).toHaveBeenCalledWith('/tmp/wt/1', 'abc123')
   })
 
-  test('regenerate fetches latest head first and replaces review.md artifact', async () => {
-    const artifacts = new Map<string, string>([['review.md', 'old guide']])
+  test('regenerate fetches latest head first and replaces review-guide.json artifact', async () => {
+    const artifacts = new Map<string, string>([['review-guide.json', 'old guide']])
     const fetchPrHead = vi.fn().mockResolvedValue(undefined)
     const resetHard = vi.fn().mockResolvedValue(undefined)
     const task = {
@@ -194,12 +194,12 @@ describe('createReviewGuides', () => {
       } as never,
       harnesses: [makeFakeHarness()],
       resolveBin: () => '/usr/bin/fake',
-      spawn: makeFakeSpawn(`<artifact name="review.md">new guide</artifact>\n[DONE]`)
+      spawn: makeFakeSpawn(`<artifact name="review-guide.json">new guide</artifact>\n[DONE]`)
     })
 
     await guides.start(1, 42, { harness: 'fake', model: 'm1' })
     expect(fetchPrHead).toHaveBeenCalledWith('/repo', 42, 'feat/review-guide')
     expect(resetHard).toHaveBeenCalledWith('/tmp/wt/1', 'feat/review-guide')
-    expect(artifacts.get('review.md')).toBe('new guide')
+    expect(artifacts.get('review-guide.json')).toBe('new guide')
   })
 })

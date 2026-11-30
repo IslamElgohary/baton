@@ -5,14 +5,7 @@ import type { Harness } from './harnesses/types'
 import type { Prs } from './prs'
 import { startSession, type Spawn } from './session'
 
-export const REVIEW_ARTIFACT = 'review.md'
-
-export const REVIEW_GUIDE_SECTIONS = [
-  '## Overview',
-  '## Walkthrough',
-  '## Risks & Questions',
-  '## Other files'
-] as const
+export const REVIEW_ARTIFACT = 'review-guide.json'
 
 export function reviewGuidePrompt(context: PrContext): string {
   const filesList = context.files.length > 0 ? context.files.map((f) => `- ${f}`).join('\n') : '(no changed files)'
@@ -50,18 +43,18 @@ IMPORTANT — READ-ONLY MODE:
 - Do NOT make any commits or pushes.
 - Only inspect the checkout and produce the review guide artifact.
 
-Save the review guide as an artifact named ${REVIEW_ARTIFACT} using the exact section headings below:
-${REVIEW_GUIDE_SECTIONS.join('\n')}
+Save the review guide as an artifact named ${REVIEW_ARTIFACT} with this JSON shape:
+{"summary":"one-paragraph overview","steps":[{"id":"step-1","title":"...","description":"...","files":["path/to/file"],"hunks":[{"file":"path/to/file","startLine":1,"endLine":50}],"comments":[{"id":"c1","author":"agent","file":"path/to/file","line":10,"severity":"info|warning|issue","body":"..."}]}]}
 
-Guidance for each section:
-- ## Overview: Concise summary of what this PR changes and why.
-- ## Walkthrough: Logical tour stops through the key changes, referencing file paths, line ranges, and what to pay attention to.
-- ## Risks & Questions: Edge cases, potential regressions, test coverage gaps, and open questions for the author.
-- ## Other files: Changed files not otherwise covered in the walkthrough.
+Rules:
+- Each step is one logical tour stop; order them the way a reviewer should read the PR.
+- "files" and "hunks" must reference paths and line ranges from the diff above.
+- "comments" are optional findings for that step; severity is "issue", "warning" or "info".
+- Output valid JSON only inside the artifact block.
 
 Output the artifact as:
 <artifact name="${REVIEW_ARTIFACT}">
-…full review guide…
+…valid JSON…
 </artifact>
 
 Then end with [DONE].`
