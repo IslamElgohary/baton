@@ -69,6 +69,26 @@ export function createApi(d: ApiDeps) {
       }
       return { task: d.db.getTask(res.task.id), reused: res.reused }
     },
+    updatePrCommentDraft(
+      taskId: number,
+      draftId: string,
+      patch: { body?: string; status?: import('../shared/types').PrCommentDraftStatus }
+    ) {
+      return d.db.updatePrCommentDraft(taskId, draftId, patch)
+    },
+    async postPrComment(taskId: number, draftId: string): Promise<void> {
+      if (!d.prs) throw new Error('PRs not configured')
+      await d.prs.postTaskComment(taskId, draftId)
+    },
+    async postAllPrComments(taskId: number): Promise<void> {
+      if (!d.prs) throw new Error('PRs not configured')
+      const task = d.db.getTask(taskId)
+      if (!task) throw new Error(`Task ${taskId} not found`)
+      const approved = (task.pr_comment_drafts ?? []).filter((draft) => draft.status === 'approved')
+      for (const draft of approved) {
+        await d.prs.postTaskComment(taskId, draft.id)
+      }
+    },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
       if (!dir) return null

@@ -5,6 +5,7 @@ import type { Db } from './db'
 import type { Git } from './git'
 import type { Harness } from './harnesses/types'
 import { protocol, startSession, type Marker, type Spawn } from './session'
+import { PR_COMMENTS_ARTIFACT, parsePrCommentDrafts } from './prs'
 
 export interface RunnerDeps {
   db: Db
@@ -190,6 +191,10 @@ export function createRunner(d: RunnerDeps) {
         onSessionId: (id) => d.db.setRunSession(runId, id),
         onArtifact: (x) => {
           d.db.saveArtifact({ task_id: taskId, run_id: runId, column_id: col.id, ...x })
+          if (x.name === PR_COMMENTS_ARTIFACT) {
+            const parsed = parsePrCommentDrafts(x.content)
+            if (parsed) d.db.setPrCommentDrafts(taskId, parsed)
+          }
           changed()
         }
       })
@@ -329,6 +334,10 @@ export function createRunner(d: RunnerDeps) {
         onSessionId: (id) => d.db.setRunSession(runId, id),
         onArtifact: (x) => {
           d.db.saveArtifact({ task_id: taskId, run_id: runId, column_id: task.column_id, ...x })
+          if (x.name === PR_COMMENTS_ARTIFACT) {
+            const parsed = parsePrCommentDrafts(x.content)
+            if (parsed) d.db.setPrCommentDrafts(taskId, parsed)
+          }
           changed()
         }
       })

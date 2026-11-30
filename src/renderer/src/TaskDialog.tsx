@@ -6,6 +6,7 @@ import { Modal } from './Modal'
 import { Transcript } from './Transcript'
 import { AnswerBox } from './AnswerBox'
 import { Markdown } from './Markdown'
+import { PrCommentDraftsPanel } from './PrCommentDraftsPanel'
 
 interface Props {
   task: Task
@@ -101,6 +102,10 @@ export function TaskDialog({ task, board, tasks, columns, epics, harnesses = [],
         <AgentPicker task={task} column={column} harnesses={harnesses} act={act} />
 
         <FinishPanel task={task} board={board} busy={busy} act={act} />
+
+        {(task.pr_number != null || (task.pr_comment_drafts?.length ?? 0) > 0) && (
+          <PrCommentDraftsPanel taskId={task.id} drafts={task.pr_comment_drafts ?? []} act={act} />
+        )}
 
         {artifacts.length > 0 && (
           <div>
