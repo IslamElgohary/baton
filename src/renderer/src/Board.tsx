@@ -259,7 +259,37 @@ export function CardView({ task, meta }: { task: Task; meta: Meta }) {
         <div className="flex-1 text-sm">{task.title}</div>
         <StatusBadge status={task.status} />
         {task.merged_at && <span className={badgeClass}>merged</span>}
-        {task.pr_url && <span className={badgeClass}>PR</span>}
+        {task.pr_number != null ? (
+          task.pr_url ? (
+            <button
+              type="button"
+              className={`${badgeClass} hover:underline`}
+              title={task.pr_url}
+              onClick={(e) => {
+                e.stopPropagation()
+                void call('openPr', task.id)
+              }}
+            >
+              PR #{task.pr_number}
+            </button>
+          ) : (
+            <span className={badgeClass}>PR #{task.pr_number}</span>
+          )
+        ) : (
+          task.pr_url && (
+            <button
+              type="button"
+              className={`${badgeClass} hover:underline`}
+              title={task.pr_url}
+              onClick={(e) => {
+                e.stopPropagation()
+                void call('openPr', task.id)
+              }}
+            >
+              PR
+            </button>
+          )
+        )}
         {task.published_at && <span className={badgeClass}>published</span>}
         {task.finished_at && <span className={badgeClass}>finished</span>}
         {task.finish_error && <span className="text-xs text-red-600" title={task.finish_error}>⚠ finish failed</span>}

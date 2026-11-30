@@ -104,6 +104,7 @@ function mapGhError(r: ExecResult): Error {
 const PR_VIEW_FIELDS = [
   'title',
   'body',
+  'url',
   'headRefName',
   'baseRefName',
   'files',
@@ -145,6 +146,13 @@ export interface PrContextResult {
   reused: boolean
 }
 
+export const PR_RULES_REMINDER = [
+  '## Rules',
+  '- Do not push to any remote (pushing stays a user action).',
+  '- Never post comments, reviews, or anything to GitHub directly.',
+  `- Only draft comments when the user asks. Save proposed comments as an artifact named \`${PR_COMMENTS_ARTIFACT}\` containing a JSON array of objects: \`{ "kind": "general" | "inline", "path"?: string, "line"?: number, "side"?: "LEFT" | "RIGHT", "body": string }\` (\`path\` and positive integer \`line\` are required for \`"inline"\`).`
+].join('\n')
+
 /** Pure seed-prompt builder rendering PR title, description, changed files, diff, review comments, and CI status. */
 export function buildPrSeedPrompt(ctx: PrContext): string {
   const filesSection = ctx.files.length > 0 ? ctx.files.map((f) => `- ${f}`).join('\n') : '(none)'
@@ -181,10 +189,7 @@ export function buildPrSeedPrompt(ctx: PrContext): string {
     ctx.diff || '(empty diff)',
     '```',
     '',
-    '## Rules',
-    '- Do not push to any remote (pushing stays a user action).',
-    '- Never post comments, reviews, or anything to GitHub directly.',
-    `- Only draft comments when the user asks. Save proposed comments as an artifact named \`${PR_COMMENTS_ARTIFACT}\` containing a JSON array of objects: \`{ "kind": "general" | "inline", "path"?: string, "line"?: number, "side"?: "LEFT" | "RIGHT", "body": string }\` (\`path\` and positive integer \`line\` are required for \`"inline"\`).`
+    PR_RULES_REMINDER
   ].join('\n')
 }
 
@@ -200,7 +205,7 @@ export const NEXT_PR_COMMENT_STATUS: Record<PrCommentDraftStatus, PrCommentDraft
 }
 
 /** Parse and sanitize `pr-comments.json` proposals, dropping invalid rows. */
-export function parsePrCommentDrafts(text: string): PrCommentDraft[] | null {
+export function parsePrCommentDrafts(text: string, opts?: { forceDraftStatus?: boolean }): PrCommentDraft[] | null {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -236,9 +241,11 @@ export function parsePrCommentDrafts(text: string): PrCommentDraft[] | null {
     const side = typeof r.side === 'string' && VALID_SIDES.has(r.side as PrCommentDraftSide)
       ? (r.side as PrCommentDraftSide)
       : undefined
-    const status = typeof r.status === 'string' && VALID_STATUSES.has(r.status as PrCommentDraftStatus)
-      ? (r.status as PrCommentDraftStatus)
-      : 'draft'
+    const status = opts?.forceDraftStatus
+      ? 'draft'
+      : typeof r.status === 'string' && VALID_STATUSES.has(r.status as PrCommentDraftStatus)
+        ? (r.status as PrCommentDraftStatus)
+        : 'draft'
     const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : randomUUID()
     const url = typeof r.url === 'string' && r.url.trim() ? r.url.trim() : undefined
 
@@ -335,6 +342,7 @@ export function createPrs(d: {
       const raw = JSON.parse(viewRes.stdout) as {
         title: string
         body?: string | null
+        url?: string
         headRefName: string
         baseRefName: string
         files?: Array<{ path?: string }> | null
@@ -388,7 +396,8 @@ export function createPrs(d: {
       d.db.setTaskState(taskId, {
         branch: raw.headRefName,
         worktree_path: worktreePath,
-        pr_number: number
+        pr_number: number,
+        pr_url: raw.url || null
       })
 
       return {
