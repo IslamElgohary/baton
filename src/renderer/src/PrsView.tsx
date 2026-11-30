@@ -117,6 +117,7 @@ export function PrsView({
   const [selectedHarness, setSelectedHarness] = useState<string>(() => harnesses.find((h) => h.path)?.id ?? harnesses[0]?.id ?? '')
   const [selectedModel, setSelectedModel] = useState<string>('')
   const [openingPr, setOpeningPr] = useState<number | null>(null)
+  const [startingGuide, setStartingGuide] = useState<number | null>(null)
   const [rowError, setRowError] = useState<{ prNumber: number; message: string } | null>(null)
   const latest = useRef(0)
 
@@ -141,6 +142,27 @@ export function PrsView({
       setRowError({ prNumber, message: e instanceof Error ? e.message : String(e) })
     } finally {
       setOpeningPr(null)
+    }
+  }
+
+  const startGuide = async (prNumber: number) => {
+    if (!selectedHarness) {
+      setRowError({ prNumber, message: 'No harness selected. Check Settings.' })
+      return
+    }
+    setStartingGuide(prNumber)
+    setRowError(null)
+    try {
+      const res = await call('startReviewGuide', board.id, prNumber, {
+        harness: selectedHarness,
+        model: selectedModel
+      })
+      setPickerPr(null)
+      onOpenTask?.(res.taskId)
+    } catch (e) {
+      setRowError({ prNumber, message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setStartingGuide(null)
     }
   }
 
@@ -248,6 +270,17 @@ export function PrsView({
                           )}
                           <button
                             type="button"
+                            className="btn text-xs"
+                            onClick={() => {
+                              setRowError(null)
+                              setPickerPr(pickerPr === pr.number ? null : pr.number)
+                            }}
+                            disabled={openingPr === pr.number || startingGuide === pr.number}
+                          >
+                            {startingGuide === pr.number ? 'Generating…' : 'Review guide'}
+                          </button>
+                          <button
+                            type="button"
                             className="btn-primary text-xs"
                             onClick={() => {
                               setRowError(null)
@@ -257,7 +290,7 @@ export function PrsView({
                               }
                               setPickerPr(pickerPr === pr.number ? null : pr.number)
                             }}
-                            disabled={openingPr === pr.number}
+                            disabled={openingPr === pr.number || startingGuide === pr.number}
                           >
                             Open session
                           </button>
@@ -301,15 +334,23 @@ export function PrsView({
                           type="button"
                           className="btn text-xs"
                           onClick={() => setPickerPr(null)}
-                          disabled={openingPr === pr.number}
+                          disabled={openingPr === pr.number || startingGuide === pr.number}
                         >
                           Cancel
                         </button>
                         <button
                           type="button"
+                          className="btn text-xs"
+                          onClick={() => void startGuide(pr.number)}
+                          disabled={openingPr === pr.number || startingGuide === pr.number || !selectedHarness}
+                        >
+                          {startingGuide === pr.number ? 'Generating…' : 'Generate review guide'}
+                        </button>
+                        <button
+                          type="button"
                           className="btn-primary text-xs"
                           onClick={() => void openSession(pr.number)}
-                          disabled={openingPr === pr.number || !selectedHarness}
+                          disabled={openingPr === pr.number || startingGuide === pr.number || !selectedHarness}
                         >
                           {openingPr === pr.number ? 'Opening…' : 'Start session'}
                         </button>
