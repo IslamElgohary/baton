@@ -281,3 +281,44 @@ test('getChanges diffs PR cards against the PR base ref and falls back to gh pr 
   ])
   expect(await api.getChanges(tFallback)).toBe('gh-diff-793')
 })
+
+test('addPrCommentDraft validates input and stores normalized drafts; submitPrReview delegates to prs', async () => {
+  const db = createDb(':memory:')
+  const boardId = db.createBoard('b', '/repo', 'main', 'fake')
+  const col = db.getBoard(boardId).columns[1]
+  const nonPr = db.createTask(boardId, col.id, 'regular')
+  const prTask = db.createTask(boardId, col.id, 'PR #10')
+  db.setTaskState(prTask, { pr_number: 10 })
+
+  const submitted: unknown[][] = []
+  const api = createApi({
+    db, harnesses: [fake],
+    runner: { pump: () => {}, onEnter: () => {} } as never,
+    breakdowns: {} as never, finisher: {} as never,
+    prs: {
+      submitTaskReview: async (taskId: number, input: unknown) => {
+        submitted.push([taskId, input])
+        return { url: 'https://github.com/o/r/pull/10#r1', postedCount: 1 }
+      }
+    } as never,
+    git: {} as never,
+    exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
+    pickDirectory: async () => null, openPath: async () => {}, openExternal: async () => {}, openTerminal: async () => {}
+  })
+
+  expect(() => api.addPrCommentDraft(nonPr, { kind: 'general', body: 'hi' })).toThrow(/not linked to a PR/)
+  expect(() => api.addPrCommentDraft(prTask, { kind: 'general', body: '   ' })).toThrow(/cannot be empty/)
+  expect(() => api.addPrCommentDraft(prTask, { kind: 'inline', path: '', line: 5, body: 'hi' })).toThrow(/path and positive line/)
+  expect(() => api.addPrCommentDraft(prTask, { kind: 'inline', path: 'a.ts', line: 0, body: 'hi' })).toThrow(/path and positive line/)
+
+  const d1 = api.addPrCommentDraft(prTask, { kind: 'inline', path: './src/a.ts', line: 12, side: 'LEFT', body: '  Check edge case  ' })
+  const d2 = api.addPrCommentDraft(prTask, { kind: 'general', body: 'Overall nice', status: 'draft' })
+
+  expect(d1).toMatchObject({ kind: 'inline', path: 'src/a.ts', line: 12, side: 'LEFT', body: 'Check edge case', status: 'approved' })
+  expect(d2).toMatchObject({ kind: 'general', body: 'Overall nice', status: 'draft' })
+  expect(db.getTask(prTask).pr_comment_drafts).toHaveLength(2)
+
+  const res = await api.submitPrReview(prTask, { event: 'APPROVE', body: 'LGTM' })
+  expect(res).toEqual({ url: 'https://github.com/o/r/pull/10#r1', postedCount: 1 })
+  expect(submitted).toEqual([[prTask, { event: 'APPROVE', body: 'LGTM' }]])
+})

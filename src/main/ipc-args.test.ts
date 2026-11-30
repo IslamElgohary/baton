@@ -24,6 +24,10 @@ test('valid calls pass', () => {
   expect(() => checkArgs('getChanges', [1])).not.toThrow()
   expect(() => checkArgs('getChanges', [1, true])).not.toThrow()
   expect(() => checkArgs('getChanges', [1, false])).not.toThrow()
+  expect(() => checkArgs('addPrCommentDraft', [1, { kind: 'general', body: 'LGTM' }])).not.toThrow()
+  expect(() => checkArgs('addPrCommentDraft', [1, { kind: 'inline', path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'Fix', status: 'approved' }])).not.toThrow()
+  expect(() => checkArgs('submitPrReview', [1, { event: 'APPROVE' }])).not.toThrow()
+  expect(() => checkArgs('submitPrReview', [1, { event: 'REQUEST_CHANGES', body: 'Needs tests' }])).not.toThrow()
 })
 
 test('malformed calls are rejected before reaching the method', () => {
@@ -54,7 +58,14 @@ test('malformed calls are rejected before reaching the method', () => {
     ['postPrComment', [1]],
     ['postAllPrComments', [0]],
     ['postAllPrComments', ['1']],
-    ['getChanges', [1, 'yes']], ['getChanges', [1, 1]], ['getChanges', [1, true, 'extra']]
+    ['getChanges', [1, 'yes']], ['getChanges', [1, 1]], ['getChanges', [1, true, 'extra']],
+    ['addPrCommentDraft', [0, { kind: 'general', body: 'x' }]],
+    ['addPrCommentDraft', [1, { kind: 'nope', body: 'x' }]],
+    ['addPrCommentDraft', [1, { kind: 'general' }]],
+    ['addPrCommentDraft', [1, { kind: 'inline', path: 'a.ts', line: 0, body: 'x' }]],
+    ['submitPrReview', [0, { event: 'APPROVE' }]],
+    ['submitPrReview', [1, { event: 'MERGE' }]],
+    ['submitPrReview', [1, {}]]
   ]
   for (const [name, args] of bad) expect(() => checkArgs(name, args), `${name} ${JSON.stringify(args).slice(0, 60)}`).toThrow(/Invalid arguments/)
   expect(() => checkArgs('toString', [])).toThrow(/Unknown method/)

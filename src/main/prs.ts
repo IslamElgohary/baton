@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type {
   PrCheckStatus,
@@ -7,8 +9,11 @@ import type {
   PrCommentDraftSide,
   PrCommentDraftStatus,
   PrReviewDecision,
+  PrReviewEvent,
   PrState,
   PrSummary,
+  SubmitPrReviewInput,
+  SubmitPrReviewResult,
   Task
 } from '../shared/types'
 import type { Db } from './db'
@@ -527,6 +532,96 @@ export function createPrs(d: {
       const r = await d.gh(['pr', 'diff', String(prNumber)], repoPath)
       if (r.code !== 0) return null
       return r.stdout.length > maxChars ? r.stdout.slice(0, maxChars) + '\n… (diff truncated)' : r.stdout || '(no changes)'
+    },
+
+    /** Submit a PR review (APPROVE, REQUEST_CHANGES, or COMMENT) on GitHub, bundling any approved inline comments. */
+    async submitReview(
+      repoPath: string,
+      prNumber: number,
+      input: SubmitPrReviewInput,
+      inlineComments: PrCommentDraft[] = []
+    ): Promise<string> {
+      const validEvents: PrReviewEvent[] = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT']
+      if (!validEvents.includes(input.event)) {
+        throw new Error(`Invalid review event "${String(input.event)}"`)
+      }
+      const body = (input.body ?? '').trim()
+      if ((input.event === 'REQUEST_CHANGES' || input.event === 'COMMENT') && !body && inlineComments.length === 0) {
+        throw new Error('A review comment or inline comment is required when requesting changes or commenting')
+      }
+
+      if (inlineComments.length === 0) {
+        const flag =
+          input.event === 'APPROVE'
+            ? '--approve'
+            : input.event === 'REQUEST_CHANGES'
+              ? '--request-changes'
+              : '--comment'
+        const args = ['pr', 'review', String(prNumber), flag]
+        if (body) args.push('--body', body)
+        const r = await d.gh(args, repoPath)
+        if (r.code !== 0) throw mapGhError(r)
+        return r.stdout.trim()
+      }
+
+      const viewRes = await d.gh(['pr', 'view', String(prNumber), '--json', 'headRefOid'], repoPath)
+      if (viewRes.code !== 0) throw mapGhError(viewRes)
+      const headSha = (JSON.parse(viewRes.stdout) as { headRefOid: string }).headRefOid
+      if (!headSha) throw new Error('Could not determine PR head SHA')
+
+      const payload = {
+        commit_id: headSha,
+        event: input.event,
+        ...(body ? { body } : {}),
+        comments: inlineComments.map((c) => ({
+          path: c.path!,
+          line: c.line!,
+          side: c.side ?? 'RIGHT',
+          body: c.body
+        }))
+      }
+
+      const tmpDir = mkdtempSync(join(tmpdir(), 'baton-pr-review-'))
+      const payloadFile = join(tmpDir, 'review.json')
+      try {
+        writeFileSync(payloadFile, JSON.stringify(payload), 'utf8')
+        const r = await d.gh(
+          ['api', `repos/{owner}/{repo}/pulls/${prNumber}/reviews`, '--method', 'POST', '--input', payloadFile],
+          repoPath
+        )
+        if (r.code !== 0) throw mapGhError(r)
+        const parsed = JSON.parse(r.stdout || '{}') as { html_url?: string }
+        return parsed.html_url ?? ''
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true })
+      }
+    },
+
+    async submitTaskReview(taskId: number, input: SubmitPrReviewInput): Promise<SubmitPrReviewResult> {
+      if (!d.db) throw new Error('db is required for submitTaskReview')
+      const task = d.db.getTask(taskId)
+      if (!task) throw new Error(`Task ${taskId} not found`)
+      if (task.pr_number == null) throw new Error(`Task ${taskId} is not linked to a PR`)
+      const board = d.db.getBoard(task.board_id)
+      if (!board) throw new Error(`Board ${task.board_id} not found`)
+
+      const drafts: PrCommentDraft[] = task.pr_comment_drafts ?? []
+      const approvedInline = drafts.filter(
+        (item) => item.status === 'approved' && item.kind === 'inline' && Boolean(item.path) && item.line != null
+      )
+
+      const url = await this.submitReview(board.board.repo_path, task.pr_number, input, approvedInline)
+      const resolvedUrl = url || task.pr_url || ''
+      if (approvedInline.length > 0) {
+        const postedIds = new Set(approvedInline.map((c) => c.id))
+        const next = drafts.map((item) =>
+          postedIds.has(item.id)
+            ? { ...item, status: 'posted' as const, url: resolvedUrl || undefined, error: undefined }
+            : item
+        )
+        d.db.setPrCommentDrafts?.(taskId, next)
+      }
+      return { url: resolvedUrl, postedCount: approvedInline.length }
     }
   }
 }

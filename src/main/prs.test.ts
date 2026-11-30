@@ -740,4 +740,94 @@ describe('posting PR comment drafts via gh', () => {
 
     expect(await prs.getPrDiff('/tmp/repo', 792)).toBe('diff --git a/a.ts b/a.ts\n')
   })
+
+  it('submitTaskReview submits gh pr review when no inline comments are approved', async () => {
+    const calls: string[][] = []
+    const dir = mkdtempSync(join(tmpdir(), 'baton-prs-review-simple-'))
+    try {
+      const db = createDb(join(dir, 'test.db'))
+      const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'claude')
+      const { columns } = db.getBoard(boardId)
+      const taskId = db.createTask(boardId, columns[0].id, 'PR #12') as unknown as number
+      db.setTaskState(taskId, { pr_number: 12, pr_url: 'https://github.com/o/r/pull/12' })
+
+      const prs = createPrs({
+        db,
+        gh: async (args) => {
+          calls.push(args)
+          return { code: 0, stdout: '', stderr: '' }
+        }
+      })
+
+      await expect(prs.submitTaskReview(taskId, { event: 'REQUEST_CHANGES', body: '' })).rejects.toThrow(/required/)
+
+      const res1 = await prs.submitTaskReview(taskId, { event: 'APPROVE', body: '' })
+      expect(res1).toEqual({ url: 'https://github.com/o/r/pull/12', postedCount: 0 })
+
+      const res2 = await prs.submitTaskReview(taskId, { event: 'REQUEST_CHANGES', body: 'Please fix tests' })
+      expect(res2).toEqual({ url: 'https://github.com/o/r/pull/12', postedCount: 0 })
+
+      expect(calls).toEqual([
+        ['pr', 'review', '12', '--approve'],
+        ['pr', 'review', '12', '--request-changes', '--body', 'Please fix tests']
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('submitTaskReview bundles approved inline comments into one GitHub review and marks them posted', async () => {
+    const calls: string[][] = []
+    let capturedPayload: Record<string, unknown> | null = null
+    const dir = mkdtempSync(join(tmpdir(), 'baton-prs-review-inline-'))
+    try {
+      const db = createDb(join(dir, 'test.db'))
+      const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'claude')
+      const { columns } = db.getBoard(boardId)
+      const taskId = db.createTask(boardId, columns[0].id, 'PR #15') as unknown as number
+      db.setTaskState(taskId, { pr_number: 15, pr_url: 'https://github.com/o/r/pull/15' })
+      db.setPrCommentDrafts(taskId, [
+        { id: 'c-approved', kind: 'inline', path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'Fix null check', status: 'approved' },
+        { id: 'c-draft', kind: 'inline', path: 'src/b.ts', line: 20, body: 'Still drafting', status: 'draft' },
+        { id: 'c-general', kind: 'general', body: 'General note', status: 'approved' }
+      ])
+
+      const prs = createPrs({
+        db,
+        gh: async (args) => {
+          calls.push(args)
+          if (args[0] === 'pr' && args[1] === 'view') {
+            return { code: 0, stdout: JSON.stringify({ headRefOid: 'deadbeef123' }), stderr: '' }
+          }
+          const inputIdx = args.indexOf('--input')
+          if (inputIdx >= 0) {
+            const { readFileSync } = await import('node:fs')
+            capturedPayload = JSON.parse(readFileSync(args[inputIdx + 1], 'utf8'))
+          }
+          return { code: 0, stdout: JSON.stringify({ html_url: 'https://github.com/o/r/pull/15#pullrequestreview-99' }), stderr: '' }
+        }
+      })
+
+      const res = await prs.submitTaskReview(taskId, { event: 'REQUEST_CHANGES', body: 'Needs fixes' })
+      expect(res).toEqual({ url: 'https://github.com/o/r/pull/15#pullrequestreview-99', postedCount: 1 })
+      expect(capturedPayload).toEqual({
+        commit_id: 'deadbeef123',
+        event: 'REQUEST_CHANGES',
+        body: 'Needs fixes',
+        comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'Fix null check' }]
+      })
+      expect(calls[0]).toEqual(['pr', 'view', '15', '--json', 'headRefOid'])
+      expect(calls[1].slice(0, 4)).toEqual(['api', 'repos/{owner}/{repo}/pulls/15/reviews', '--method', 'POST'])
+
+      const updated = db.getTask(taskId).pr_comment_drafts!
+      expect(updated.find((d) => d.id === 'c-approved')).toMatchObject({
+        status: 'posted',
+        url: 'https://github.com/o/r/pull/15#pullrequestreview-99'
+      })
+      expect(updated.find((d) => d.id === 'c-draft')!.status).toBe('draft')
+      expect(updated.find((d) => d.id === 'c-general')!.status).toBe('approved')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

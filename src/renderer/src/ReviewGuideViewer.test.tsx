@@ -222,6 +222,45 @@ describe('ReviewGuideViewer', () => {
     expect(html).toContain('pin_cubit_test.dart')
     expect(html).toContain('void main() {')
   })
+
+  it('renders PR comment controls, inline add buttons, and anchored PR comment drafts for PR cards', () => {
+    const prTask: Task = {
+      ...task,
+      pr_number: 42,
+      pr_url: 'https://github.com/o/r/pull/42',
+      pr_comment_drafts: [
+        {
+          id: 'd1',
+          kind: 'inline',
+          path: 'lib/pin_cubit.dart',
+          line: 3,
+          side: 'RIGHT',
+          body: 'Consider adding an assertion here.',
+          status: 'approved'
+        }
+      ]
+    }
+    const html = renderToStaticMarkup(
+      <ReviewGuideViewer
+        task={prTask}
+        board={board}
+        columns={[column]}
+        act={noopAct}
+        initialArtifacts={sampleArtifacts}
+        initialDiff={sampleDiff}
+        initialMode="guided"
+        initialLayout="unified"
+        initialStepIndex={0}
+        onClose={() => {}}
+      />
+    )
+
+    expect(html).toContain('+ PR comment')
+    expect(html).toContain('Finalize review (1)')
+    expect(html).toContain('Add PR comment on lib/pin_cubit.dart line 3')
+    expect(html).toContain('PR Comment')
+    expect(html).toContain('Consider adding an assertion here.')
+  })
 })
 
 describe('highlight CSP-safe Shiki JS engine', () => {

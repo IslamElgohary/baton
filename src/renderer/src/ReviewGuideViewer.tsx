@@ -16,6 +16,7 @@ import type { Artifact, Board, Column, Task } from '../../shared/types'
 import { call, onPush, type Act } from './api'
 import { DiffViewer, fileCardDomId, type DiffLayout, type DiffViewerEntry } from './DiffViewer'
 import { Markdown } from './Markdown'
+import { PrReviewModal } from './PrReviewModal'
 import { StatusBadge } from './StatusBadge'
 
 export type ReviewMode = 'guided' | 'all'
@@ -107,6 +108,10 @@ export function ReviewGuideViewer({
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false)
   const [activeStepIndex, setActiveStepIndex] = useState(initialStepIndex)
   const [showSummary, setShowSummary] = useState(initialStepIndex === 0)
+  const [showReviewModal, setShowReviewModal] = useState(false)
+  const [showGeneralComposer, setShowGeneralComposer] = useState(false)
+  const [generalBody, setGeneralBody] = useState('')
+  const [addingGeneral, setAddingGeneral] = useState(false)
   const canvasRef = useRef<HTMLDivElement | null>(null)
 
   // Fetch artifacts andSubscribe to live updates
@@ -238,6 +243,7 @@ export function ReviewGuideViewer({
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
       if (e.key === 'Escape') {
+        if (showReviewModal) return
         e.preventDefault()
         if (onBack) onBack()
         else onClose()
@@ -251,7 +257,7 @@ export function ReviewGuideViewer({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onBack, onClose, mode, steps.length, clampedStepIdx, selectStep])
+  }, [onBack, onClose, mode, steps.length, clampedStepIdx, selectStep, showReviewModal])
 
   const allComments = useMemo(() => steps.flatMap((s) => s.comments), [steps])
   const totalCommentStats = useMemo(() => countComments(allComments), [allComments])
@@ -544,6 +550,30 @@ export function ReviewGuideViewer({
           </div>
         )}
 
+        {task.pr_number != null && (() => {
+          const approvedInlineCount = (task.pr_comment_drafts ?? []).filter(
+            (d) => d.status === 'approved' && d.kind === 'inline'
+          ).length
+          return (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className="btn px-2.5 py-1 text-xs"
+                onClick={() => setShowGeneralComposer((v) => !v)}
+              >
+                + PR comment
+              </button>
+              <button
+                type="button"
+                className="btn-primary px-2.5 py-1 text-xs"
+                onClick={() => setShowReviewModal(true)}
+              >
+                Finalize review{approvedInlineCount > 0 ? ` (${approvedInlineCount})` : ''}
+              </button>
+            </div>
+          )
+        })()}
+
         <button
           type="button"
           onClick={onClose}
@@ -809,6 +839,58 @@ export function ReviewGuideViewer({
                   </section>
                 )}
 
+                {/* General PR Comment Composer */}
+                {task.pr_number != null && showGeneralComposer && (
+                  <section className="rounded-lg border border-emerald-200 bg-white p-4 shadow-2xs dark:border-emerald-900/70 dark:bg-neutral-900">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                        Add General Comment on PR #{task.pr_number}
+                      </span>
+                      <span className="text-neutral-500">
+                        Saved as an approved PR draft (post individually or via Post all in card)
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={generalBody}
+                      onChange={(e) => setGeneralBody(e.target.value)}
+                      placeholder="Write a general comment for the PR…"
+                      className="input w-full text-xs"
+                    />
+                    <div className="mt-2 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        className="btn px-2.5 py-1 text-xs"
+                        onClick={() => {
+                          setShowGeneralComposer(false)
+                          setGeneralBody('')
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary px-3 py-1 text-xs"
+                        disabled={addingGeneral || !generalBody.trim()}
+                        onClick={async () => {
+                          const trimmed = generalBody.trim()
+                          if (!trimmed) return
+                          setAddingGeneral(true)
+                          try {
+                            await act(call('addPrCommentDraft', task.id, { kind: 'general', body: trimmed, status: 'approved' }))
+                            setGeneralBody('')
+                            setShowGeneralComposer(false)
+                          } finally {
+                            setAddingGeneral(false)
+                          }
+                        }}
+                      >
+                        {addingGeneral ? 'Adding…' : 'Save PR comment'}
+                      </button>
+                    </div>
+                  </section>
+                )}
+
                 {/* Diff Canvas */}
                 {loadingDiff && rawDiff === null ? (
                   <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900">
@@ -820,6 +902,36 @@ export function ReviewGuideViewer({
                     layout={layout}
                     viewedFiles={viewedFiles}
                     onToggleViewed={toggleFileViewed}
+                    prDrafts={task.pr_comment_drafts ?? []}
+                    onAddPrComment={
+                      task.pr_number != null
+                        ? async ({ path, line, side, body }) => {
+                            await call('addPrCommentDraft', task.id, {
+                              kind: 'inline',
+                              path,
+                              line,
+                              side,
+                              body,
+                              status: 'approved'
+                            })
+                          }
+                        : undefined
+                    }
+                    onUpdatePrDraft={
+                      task.pr_number != null
+                        ? async (draftId, patch) => {
+                            await act(call('updatePrCommentDraft', task.id, draftId, patch))
+                          }
+                        : undefined
+                    }
+                    onPostPrDraft={
+                      task.pr_number != null
+                        ? async (draftId) => {
+                            await act(call('postPrComment', task.id, draftId))
+                          }
+                        : undefined
+                    }
+                    onOpenExternal={(url) => void act(call('openExternal', url))}
                   />
                 ) : null}
 
@@ -869,6 +981,16 @@ export function ReviewGuideViewer({
           </div>
         </main>
       </div>
+      {showReviewModal && task.pr_number != null && (
+        <PrReviewModal
+          taskId={task.id}
+          prNumber={task.pr_number}
+          prUrl={task.pr_url}
+          drafts={task.pr_comment_drafts ?? []}
+          act={act}
+          onClose={() => setShowReviewModal(false)}
+        />
+      )}
     </div>
   )
 }

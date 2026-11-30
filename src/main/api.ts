@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { existsSync } from 'node:fs'
-import { NOTIFY_KINDS, type Column, type DraftTask, type FinishMode, type HarnessInfo, type Settings, type Trigger } from '../shared/types'
+import { normalizeGuidePath } from '../shared/reviewGuide'
+import { NOTIFY_KINDS, type AddPrCommentInput, type Column, type DraftTask, type FinishMode, type HarnessInfo, type PrCommentDraft, type Settings, type SubmitPrReviewInput, type Trigger } from '../shared/types'
 import { compactDraft, type Breakdowns } from './breakdown'
 import type { Finisher } from './finish'
 import type { Prs } from './prs'
@@ -75,6 +77,38 @@ export function createApi(d: ApiDeps) {
       if (!d.reviewGuides) throw new Error('Review guides are not configured')
       return d.reviewGuides.start(boardId, number, opts)
     },
+    addPrCommentDraft(taskId: number, input: AddPrCommentInput): PrCommentDraft {
+      const task = d.db.getTask(taskId)
+      if (!task) throw new Error(`Task ${taskId} not found`)
+      if (task.pr_number == null) throw new Error(`Task ${taskId} is not linked to a PR`)
+      const body = input.body.trim()
+      if (!body) throw new Error('PR comment body cannot be empty')
+      if (input.kind !== 'general' && input.kind !== 'inline') {
+        throw new Error(`Invalid PR comment kind "${String(input.kind)}"`)
+      }
+      let path: string | undefined
+      let line: number | undefined
+      let side: 'LEFT' | 'RIGHT' | undefined
+      if (input.kind === 'inline') {
+        path = typeof input.path === 'string' ? normalizeGuidePath(input.path) : ''
+        line = typeof input.line === 'number' && Number.isInteger(input.line) && input.line > 0 ? input.line : undefined
+        if (!path || line === undefined) throw new Error('Inline PR comment requires path and positive line number')
+        side = input.side === 'LEFT' ? 'LEFT' : 'RIGHT'
+      }
+      const status = input.status === 'draft' ? 'draft' : 'approved'
+      const draft: PrCommentDraft = {
+        id: randomUUID(),
+        kind: input.kind,
+        ...(path !== undefined ? { path } : {}),
+        ...(line !== undefined ? { line } : {}),
+        ...(side !== undefined ? { side } : {}),
+        body,
+        status
+      }
+      const next = [...(task.pr_comment_drafts ?? []), draft]
+      d.db.setPrCommentDrafts(taskId, next)
+      return draft
+    },
     updatePrCommentDraft(
       taskId: number,
       draftId: string,
@@ -94,6 +128,10 @@ export function createApi(d: ApiDeps) {
       for (const draft of approved) {
         await d.prs.postTaskComment(taskId, draft.id)
       }
+    },
+    async submitPrReview(taskId: number, input: SubmitPrReviewInput) {
+      if (!d.prs) throw new Error('PRs not configured')
+      return d.prs.submitTaskReview(taskId, input)
     },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()

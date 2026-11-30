@@ -146,7 +146,13 @@ export function TaskDialog({
         <FinishPanel task={task} board={board} busy={busy} act={act} />
 
         {(task.pr_number != null || (task.pr_comment_drafts?.length ?? 0) > 0) && (
-          <PrCommentDraftsPanel taskId={task.id} drafts={task.pr_comment_drafts ?? []} act={act} />
+          <PrCommentDraftsPanel
+            taskId={task.id}
+            prNumber={task.pr_number}
+            prUrl={task.pr_url}
+            drafts={task.pr_comment_drafts ?? []}
+            act={act}
+          />
         )}
 
         {primaryGuide && (() => {

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'reac
 import {
   anchorComments,
   inlineDiffSpans,
+  matchesDiffFile,
   toSplitRows,
   type DiffHunk,
   type DiffLine,
@@ -9,7 +10,8 @@ import {
   type InlineSpan,
   type ParsedFileDiff
 } from '../../shared/diff'
-import type { CommentSeverity, ReviewGuideComment } from '../../shared/reviewGuide'
+import { normalizeGuidePath, type CommentSeverity, type ReviewGuideComment } from '../../shared/reviewGuide'
+import type { PrCommentDraft, PrCommentDraftSide, PrCommentDraftStatus } from '../../shared/types'
 import {
   detectLanguage,
   ensureLanguageLoaded,
@@ -95,6 +97,266 @@ export function CommentCallout({ comment }: { comment: ReviewGuideComment }) {
         )}
       </div>
       <Markdown text={comment.body} className="text-xs leading-relaxed" />
+    </div>
+  )
+}
+
+interface InlineDraftTarget {
+  line: number
+  side: PrCommentDraftSide
+}
+
+function targetForLine(line: DiffLine): InlineDraftTarget | null {
+  if (line.kind === 'del') {
+    return line.oldLine !== null ? { line: line.oldLine, side: 'LEFT' } : null
+  }
+  return line.newLine !== null ? { line: line.newLine, side: 'RIGHT' } : null
+}
+
+function anchorPrDrafts(
+  visibleHunks: readonly DiffHunk[],
+  drafts: readonly PrCommentDraft[]
+): { byLine: Map<DiffLine, PrCommentDraft[]>; unanchored: PrCommentDraft[] } {
+  const byLine = new Map<DiffLine, PrCommentDraft[]>()
+  const unanchored: PrCommentDraft[] = []
+  const allLines = visibleHunks.flatMap((h) => h.lines)
+
+  for (const draft of drafts) {
+    if (draft.line == null) continue
+    const target =
+      draft.side === 'LEFT'
+        ? allLines.find((l) => l.oldLine === draft.line && l.kind === 'del') ??
+          allLines.find((l) => l.oldLine === draft.line)
+        : allLines.find((l) => l.newLine === draft.line)
+    if (target) {
+      const list = byLine.get(target)
+      if (list) list.push(draft)
+      else byLine.set(target, [draft])
+    } else {
+      unanchored.push(draft)
+    }
+  }
+  return { byLine, unanchored }
+}
+
+const DRAFT_STATUS_BADGE: Record<PrCommentDraftStatus, string> = {
+  draft: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-700 dark:text-zinc-200',
+  approved: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300',
+  posted: 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300',
+  discarded: 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-300'
+}
+
+function PrDraftCallout({
+  draft,
+  onUpdate,
+  onPost,
+  onOpenExternal
+}: {
+  draft: PrCommentDraft
+  onUpdate?: (draftId: string, patch: { body?: string; status?: PrCommentDraftStatus }) => Promise<void> | void
+  onPost?: (draftId: string) => Promise<void> | void
+  onOpenExternal?: (url: string) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [body, setBody] = useState(draft.body)
+  const [busy, setBusy] = useState(false)
+
+  const saveEdit = async () => {
+    const trimmed = body.trim()
+    if (!trimmed || !onUpdate) return
+    setBusy(true)
+    try {
+      await onUpdate(draft.id, { body: trimmed })
+      setEditing(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="my-1.5 rounded-md border border-emerald-300 bg-emerald-50/85 px-3 py-2 font-sans text-xs whitespace-normal text-neutral-900 shadow-2xs dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:text-neutral-100">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded bg-emerald-200/80 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-950 uppercase dark:bg-emerald-900/80 dark:text-emerald-200">
+            PR Comment
+          </span>
+          {draft.line != null && (
+            <span className="font-mono text-[11px] opacity-75">
+              Line {draft.line}
+              {draft.side === 'LEFT' ? ' (LEFT)' : ''}
+            </span>
+          )}
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${DRAFT_STATUS_BADGE[draft.status]}`}>
+            {draft.status}
+          </span>
+        </div>
+
+        {!editing && (
+          <div className="flex items-center gap-1.5">
+            {draft.status !== 'posted' && onUpdate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBody(draft.body)
+                    setEditing(true)
+                  }}
+                  className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-[11px] text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+                >
+                  Edit
+                </button>
+                {draft.status === 'draft' && (
+                  <button
+                    type="button"
+                    onClick={() => void onUpdate(draft.id, { status: 'approved' })}
+                    className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-700"
+                  >
+                    Approve
+                  </button>
+                )}
+                {draft.status === 'approved' && onPost && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        await onPost(draft.id)
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="rounded bg-blue-600 px-2 py-0.5 text-[11px] text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {busy ? 'Posting…' : 'Post'}
+                  </button>
+                )}
+                {(draft.status === 'draft' || draft.status === 'approved') && (
+                  <button
+                    type="button"
+                    onClick={() => void onUpdate(draft.id, { status: 'discarded' })}
+                    className="rounded bg-rose-600 px-2 py-0.5 text-[11px] text-white hover:bg-rose-700"
+                  >
+                    Discard
+                  </button>
+                )}
+              </>
+            )}
+            {draft.status === 'posted' && draft.url && onOpenExternal && (
+              <button
+                type="button"
+                onClick={() => onOpenExternal(draft.url!)}
+                className="rounded border border-blue-300 px-2 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-950"
+              >
+                View on GitHub
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {draft.error && (
+        <p className="mb-1.5 rounded bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950/60 dark:text-red-300">
+          {draft.error}
+        </p>
+      )}
+
+      {editing ? (
+        <div className="space-y-1.5">
+          <textarea
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            rows={3}
+            className="input w-full text-xs"
+          />
+          <div className="flex justify-end gap-1.5">
+            <button type="button" className="btn px-2 py-0.5 text-[11px]" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || !body.trim()}
+              onClick={() => void saveEdit()}
+              className="btn-primary px-2 py-0.5 text-[11px]"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      ) : (
+        <Markdown text={draft.body} className="text-xs leading-relaxed" />
+      )}
+    </div>
+  )
+}
+
+function InlineCommentComposer({
+  file,
+  target,
+  onSubmit,
+  onCancel
+}: {
+  file: string
+  target: InlineDraftTarget
+  onSubmit: (body: string) => Promise<void>
+  onCancel: () => void
+}) {
+  const [body, setBody] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async () => {
+    const trimmed = body.trim()
+    if (!trimmed || saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      await onSubmit(trimmed)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="my-1.5 rounded-md border border-indigo-300 bg-white p-2.5 font-sans text-xs whitespace-normal shadow-xs dark:border-indigo-700 dark:bg-neutral-900">
+      <div className="mb-1.5 flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400">
+        <span className="font-mono">
+          {file}:{target.line} {target.side === 'LEFT' ? '(LEFT)' : ''}
+        </span>
+        <span>Added as approved PR comment (posted on Post or Finalize Review)</span>
+      </div>
+      <textarea
+        autoFocus
+        rows={3}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault()
+            void submit()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            onCancel()
+          }
+        }}
+        placeholder="Write an inline PR review comment…"
+        className="input w-full text-xs"
+      />
+      {error && <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{error}</p>}
+      <div className="mt-2 flex justify-end gap-1.5">
+        <button type="button" className="btn px-2 py-0.5 text-[11px]" onClick={onCancel} disabled={saving}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn-primary px-2.5 py-0.5 text-[11px]"
+          disabled={saving || !body.trim()}
+          onClick={() => void submit()}
+        >
+          {saving ? 'Adding…' : 'Add comment'}
+        </button>
+      </div>
     </div>
   )
 }
@@ -208,12 +470,28 @@ function UnifiedHunkSection({
   hunk,
   highlightedLines,
   commentsByLine,
+  draftsByLine,
+  composing,
+  onStartCompose,
+  onSubmitCompose,
+  onCancelCompose,
+  onUpdatePrDraft,
+  onPostPrDraft,
+  onOpenExternal,
   readyTick
 }: {
   filePath: string
   hunk: DiffHunk
   highlightedLines: ReadonlySet<DiffLine>
   commentsByLine: ReadonlyMap<DiffLine, ReviewGuideComment[]>
+  draftsByLine: ReadonlyMap<DiffLine, PrCommentDraft[]>
+  composing: InlineDraftTarget | null
+  onStartCompose?: (target: InlineDraftTarget) => void
+  onSubmitCompose?: (target: InlineDraftTarget, body: string) => Promise<void>
+  onCancelCompose?: () => void
+  onUpdatePrDraft?: (draftId: string, patch: { body?: string; status?: PrCommentDraftStatus }) => Promise<void> | void
+  onPostPrDraft?: (draftId: string) => Promise<void> | void
+  onOpenExternal?: (url: string) => void
   readyTick: number
 }) {
   const tokenMap = useMemo(() => tokenizeHunkLines(filePath, hunk, readyTick), [filePath, hunk, readyTick])
@@ -232,6 +510,10 @@ function UnifiedHunkSection({
       {hunk.lines.map((line, idx) => {
         const highlighted = highlightedLines.has(line)
         const lineComments = commentsByLine.get(line)
+        const lineDrafts = draftsByLine.get(line)
+        const target = targetForLine(line)
+        const isComposing =
+          Boolean(composing && target && composing.line === target.line && composing.side === target.side)
         const rowBg =
           line.kind === 'add'
             ? 'bg-emerald-50/80 dark:bg-emerald-950/30'
@@ -258,7 +540,7 @@ function UnifiedHunkSection({
 
         return (
           <Fragment key={idx}>
-            <tr className={`${rowBg} leading-5`}>
+            <tr className={`group ${rowBg} leading-5`}>
               <td
                 className={`w-12 select-none border-r border-neutral-200/70 px-2 text-right font-mono text-[11px] dark:border-neutral-800/80 ${gutterBg} ${highlighted ? 'border-l-[3px] border-l-indigo-500' : ''}`}
               >
@@ -270,18 +552,50 @@ function UnifiedHunkSection({
                 {line.newLine ?? ''}
               </td>
               <td className={`w-6 select-none text-center font-mono text-xs ${markerColor}`}>
-                {marker}
+                {onStartCompose && target ? (
+                  <>
+                    <span className="group-hover:hidden">{marker}</span>
+                    <button
+                      type="button"
+                      onClick={() => onStartCompose(target)}
+                      title={`Add PR comment on line ${target.line}`}
+                      aria-label={`Add PR comment on ${filePath} line ${target.line}`}
+                      className="hidden h-4 w-4 items-center justify-center rounded bg-indigo-600 text-[11px] font-bold text-white group-hover:inline-flex hover:bg-indigo-700"
+                    >
+                      +
+                    </button>
+                  </>
+                ) : (
+                  marker
+                )}
               </td>
               <td className="px-2 font-mono text-xs whitespace-pre text-neutral-900 dark:text-neutral-100">
                 <CodeLine line={line} tokens={tokenMap.get(line)} inlineSpans={inlineSpansMap.get(line)} />
               </td>
             </tr>
-            {lineComments && lineComments.length > 0 && (
+            {((lineComments && lineComments.length > 0) || (lineDrafts && lineDrafts.length > 0) || isComposing) && (
               <tr className="bg-neutral-50/70 dark:bg-neutral-950/60">
                 <td colSpan={4} className="border-y border-neutral-200/70 px-4 py-1 dark:border-neutral-800">
-                  {lineComments.map((c) => (
+                  {lineComments?.map((c) => (
                     <CommentCallout key={c.id} comment={c} />
                   ))}
+                  {lineDrafts?.map((d) => (
+                    <PrDraftCallout
+                      key={d.id}
+                      draft={d}
+                      onUpdate={onUpdatePrDraft}
+                      onPost={onPostPrDraft}
+                      onOpenExternal={onOpenExternal}
+                    />
+                  ))}
+                  {isComposing && composing && onSubmitCompose && onCancelCompose && (
+                    <InlineCommentComposer
+                      file={filePath}
+                      target={composing}
+                      onSubmit={(body) => onSubmitCompose(composing, body)}
+                      onCancel={onCancelCompose}
+                    />
+                  )}
                 </td>
               </tr>
             )}
@@ -297,12 +611,28 @@ function SplitHunkSection({
   hunk,
   highlightedLines,
   commentsByLine,
+  draftsByLine,
+  composing,
+  onStartCompose,
+  onSubmitCompose,
+  onCancelCompose,
+  onUpdatePrDraft,
+  onPostPrDraft,
+  onOpenExternal,
   readyTick
 }: {
   filePath: string
   hunk: DiffHunk
   highlightedLines: ReadonlySet<DiffLine>
   commentsByLine: ReadonlyMap<DiffLine, ReviewGuideComment[]>
+  draftsByLine: ReadonlyMap<DiffLine, PrCommentDraft[]>
+  composing: InlineDraftTarget | null
+  onStartCompose?: (target: InlineDraftTarget) => void
+  onSubmitCompose?: (target: InlineDraftTarget, body: string) => Promise<void>
+  onCancelCompose?: () => void
+  onUpdatePrDraft?: (draftId: string, patch: { body?: string; status?: PrCommentDraftStatus }) => Promise<void> | void
+  onPostPrDraft?: (draftId: string) => Promise<void> | void
+  onOpenExternal?: (url: string) => void
   readyTick: number
 }) {
   const tokenMap = useMemo(() => tokenizeHunkLines(filePath, hunk, readyTick), [filePath, hunk, readyTick])
@@ -323,6 +653,19 @@ function SplitHunkSection({
         const sharedComments = isSharedContext ? commentsByLine.get(row.left!) : undefined
         const leftComments = !isSharedContext && row.left ? commentsByLine.get(row.left) : undefined
         const rightComments = !isSharedContext && row.right ? commentsByLine.get(row.right) : undefined
+
+        const sharedDrafts = isSharedContext ? draftsByLine.get(row.left!) : undefined
+        const leftDrafts = !isSharedContext && row.left ? draftsByLine.get(row.left) : undefined
+        const rightDrafts = !isSharedContext && row.right ? draftsByLine.get(row.right) : undefined
+
+        const leftTarget = row.left ? targetForLine(row.left) : null
+        const rightTarget = row.right ? targetForLine(row.right) : null
+        const isComposingLeft = Boolean(
+          !isSharedContext && composing && leftTarget && composing.line === leftTarget.line && composing.side === leftTarget.side
+        )
+        const isComposingRight = Boolean(
+          composing && rightTarget && composing.line === rightTarget.line && composing.side === rightTarget.side
+        )
 
         const leftBg = !row.left
           ? 'bg-neutral-100/70 dark:bg-neutral-950/70'
@@ -356,9 +699,12 @@ function SplitHunkSection({
               ? 'bg-indigo-100/50 text-indigo-700 dark:bg-indigo-950/45 dark:text-indigo-300'
               : 'bg-neutral-50 text-neutral-400 dark:bg-neutral-950/60 dark:text-neutral-500'
 
+        const leftMarker = row.left ? (row.left.kind === 'del' ? '-' : ' ') : ''
+        const rightMarker = row.right ? (row.right.kind === 'add' ? '+' : ' ') : ''
+
         return (
           <Fragment key={idx}>
-            <tr className="leading-5">
+            <tr className="group leading-5">
               {/* Left (old) side */}
               <td
                 className={`w-11 select-none border-r border-neutral-200/70 px-1.5 text-right font-mono text-[11px] dark:border-neutral-800/80 ${leftGutter} ${leftHi ? 'border-l-[3px] border-l-indigo-500' : ''}`}
@@ -366,7 +712,21 @@ function SplitHunkSection({
                 {row.left?.oldLine ?? ''}
               </td>
               <td className={`w-5 select-none text-center font-mono text-xs ${leftBg} ${row.left?.kind === 'del' ? 'text-rose-700 dark:text-rose-400' : 'text-neutral-400'}`}>
-                {row.left ? (row.left.kind === 'del' ? '-' : ' ') : ''}
+                {onStartCompose && leftTarget ? (
+                  <>
+                    <span className="group-hover:hidden">{leftMarker}</span>
+                    <button
+                      type="button"
+                      onClick={() => onStartCompose(leftTarget)}
+                      title={`Add PR comment on line ${leftTarget.line}`}
+                      className="hidden h-4 w-4 items-center justify-center rounded bg-indigo-600 text-[11px] font-bold text-white group-hover:inline-flex hover:bg-indigo-700"
+                    >
+                      +
+                    </button>
+                  </>
+                ) : (
+                  leftMarker
+                )}
               </td>
               <td className={`overflow-x-auto border-r border-neutral-200 px-2 font-mono text-xs whitespace-pre text-neutral-900 dark:border-neutral-800 dark:text-neutral-100 ${leftBg}`}>
                 {row.left ? (
@@ -383,7 +743,21 @@ function SplitHunkSection({
                 {row.right?.newLine ?? ''}
               </td>
               <td className={`w-5 select-none text-center font-mono text-xs ${rightBg} ${row.right?.kind === 'add' ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-400'}`}>
-                {row.right ? (row.right.kind === 'add' ? '+' : ' ') : ''}
+                {onStartCompose && rightTarget ? (
+                  <>
+                    <span className="group-hover:hidden">{rightMarker}</span>
+                    <button
+                      type="button"
+                      onClick={() => onStartCompose(rightTarget)}
+                      title={`Add PR comment on line ${rightTarget.line}`}
+                      className="hidden h-4 w-4 items-center justify-center rounded bg-indigo-600 text-[11px] font-bold text-white group-hover:inline-flex hover:bg-indigo-700"
+                    >
+                      +
+                    </button>
+                  </>
+                ) : (
+                  rightMarker
+                )}
               </td>
               <td className={`overflow-x-auto px-2 font-mono text-xs whitespace-pre text-neutral-900 dark:text-neutral-100 ${rightBg}`}>
                 {row.right ? (
@@ -394,27 +768,85 @@ function SplitHunkSection({
               </td>
             </tr>
 
-            {sharedComments && sharedComments.length > 0 && (
+            {((sharedComments && sharedComments.length > 0) ||
+              (sharedDrafts && sharedDrafts.length > 0) ||
+              (isSharedContext && isComposingRight)) && (
               <tr className="bg-neutral-50/70 dark:bg-neutral-950/60">
                 <td colSpan={6} className="border-y border-neutral-200/70 px-4 py-1 dark:border-neutral-800">
-                  {sharedComments.map((c) => (
+                  {sharedComments?.map((c) => (
                     <CommentCallout key={c.id} comment={c} />
                   ))}
+                  {sharedDrafts?.map((d) => (
+                    <PrDraftCallout
+                      key={d.id}
+                      draft={d}
+                      onUpdate={onUpdatePrDraft}
+                      onPost={onPostPrDraft}
+                      onOpenExternal={onOpenExternal}
+                    />
+                  ))}
+                  {isSharedContext && isComposingRight && composing && onSubmitCompose && onCancelCompose && (
+                    <InlineCommentComposer
+                      file={filePath}
+                      target={composing}
+                      onSubmit={(body) => onSubmitCompose(composing, body)}
+                      onCancel={onCancelCompose}
+                    />
+                  )}
                 </td>
               </tr>
             )}
 
-            {((leftComments && leftComments.length > 0) || (rightComments && rightComments.length > 0)) && (
+            {((leftComments && leftComments.length > 0) ||
+              (rightComments && rightComments.length > 0) ||
+              (leftDrafts && leftDrafts.length > 0) ||
+              (rightDrafts && rightDrafts.length > 0) ||
+              isComposingLeft ||
+              (!isSharedContext && isComposingRight)) && (
               <tr className="bg-neutral-50/70 dark:bg-neutral-950/60">
                 <td colSpan={3} className="border-y border-r border-neutral-200/70 px-3 py-1 align-top dark:border-neutral-800">
                   {leftComments?.map((c) => (
                     <CommentCallout key={c.id} comment={c} />
                   ))}
+                  {leftDrafts?.map((d) => (
+                    <PrDraftCallout
+                      key={d.id}
+                      draft={d}
+                      onUpdate={onUpdatePrDraft}
+                      onPost={onPostPrDraft}
+                      onOpenExternal={onOpenExternal}
+                    />
+                  ))}
+                  {isComposingLeft && composing && onSubmitCompose && onCancelCompose && (
+                    <InlineCommentComposer
+                      file={filePath}
+                      target={composing}
+                      onSubmit={(body) => onSubmitCompose(composing, body)}
+                      onCancel={onCancelCompose}
+                    />
+                  )}
                 </td>
                 <td colSpan={3} className="border-y border-neutral-200/70 px-3 py-1 align-top dark:border-neutral-800">
                   {rightComments?.map((c) => (
                     <CommentCallout key={c.id} comment={c} />
                   ))}
+                  {rightDrafts?.map((d) => (
+                    <PrDraftCallout
+                      key={d.id}
+                      draft={d}
+                      onUpdate={onUpdatePrDraft}
+                      onPost={onPostPrDraft}
+                      onOpenExternal={onOpenExternal}
+                    />
+                  ))}
+                  {!isSharedContext && isComposingRight && composing && onSubmitCompose && onCancelCompose && (
+                    <InlineCommentComposer
+                      file={filePath}
+                      target={composing}
+                      onSubmit={(body) => onSubmitCompose(composing, body)}
+                      onCancel={onCancelCompose}
+                    />
+                  )}
                 </td>
               </tr>
             )}
@@ -432,10 +864,15 @@ export interface FileDiffCardProps {
   hiddenHunkCount: number
   highlightedLines: ReadonlySet<DiffLine>
   comments: readonly ReviewGuideComment[]
+  prDrafts?: readonly PrCommentDraft[]
   layout: DiffLayout
   defaultCollapsed?: boolean
   viewed: boolean
   onToggleViewed: () => void
+  onAddPrComment?: (input: { path: string; line: number; side: PrCommentDraftSide; body: string }) => Promise<void> | void
+  onUpdatePrDraft?: (draftId: string, patch: { body?: string; status?: PrCommentDraftStatus }) => Promise<void> | void
+  onPostPrDraft?: (draftId: string) => Promise<void> | void
+  onOpenExternal?: (url: string) => void
 }
 
 export function FileDiffCard({
@@ -445,18 +882,25 @@ export function FileDiffCard({
   hiddenHunkCount,
   highlightedLines,
   comments,
+  prDrafts = [],
   layout,
   defaultCollapsed = false,
   viewed,
-  onToggleViewed
+  onToggleViewed,
+  onAddPrComment,
+  onUpdatePrDraft,
+  onPostPrDraft,
+  onOpenExternal
 }: FileDiffCardProps) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed)
   const [showAllHunks, setShowAllHunks] = useState(false)
   const [readyTick, setReadyTick] = useState(0)
+  const [composing, setComposing] = useState<InlineDraftTarget | null>(null)
 
   useEffect(() => {
     setCollapsed(defaultCollapsed)
     setShowAllHunks(false)
+    setComposing(null)
   }, [file, defaultCollapsed])
 
   useEffect(() => {
@@ -476,6 +920,29 @@ export function FileDiffCard({
     () => anchorComments(displayedHunks, comments),
     [displayedHunks, comments]
   )
+  const filePrDrafts = useMemo(
+    () =>
+      prDrafts.filter(
+        (d) =>
+          d.kind === 'inline' &&
+          d.path &&
+          d.line != null &&
+          d.status !== 'discarded' &&
+          (fileDiff ? matchesDiffFile(fileDiff, d.path) : normalizeGuidePath(d.path) === normalizeGuidePath(file))
+      ),
+    [prDrafts, fileDiff, file]
+  )
+  const { byLine: draftsByLine, unanchored: unanchoredDrafts } = useMemo(
+    () => anchorPrDrafts(displayedHunks, filePrDrafts),
+    [displayedHunks, filePrDrafts]
+  )
+
+  const handleSubmitCompose = onAddPrComment
+    ? async (target: InlineDraftTarget, body: string) => {
+        await onAddPrComment({ path: file, line: target.line, side: target.side, body })
+        setComposing(null)
+      }
+    : undefined
 
   const statusMeta = fileDiff ? STATUS_META[fileDiff.status] : null
   const { dir, base } = splitDirAndBase(file)
@@ -545,6 +1012,12 @@ export function FileDiffCard({
           </button>
         )}
 
+        {filePrDrafts.length > 0 && (
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+            PR: {filePrDrafts.length}
+          </span>
+        )}
+
         <label className="ml-1 flex cursor-pointer select-none items-center gap-1.5 rounded border border-neutral-300 bg-white px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300">
           <input
             type="checkbox"
@@ -562,10 +1035,19 @@ export function FileDiffCard({
 
       {!collapsed && (
         <div>
-          {unanchored.length > 0 && (
+          {(unanchored.length > 0 || unanchoredDrafts.length > 0) && (
             <div className="border-b border-neutral-200 bg-neutral-50/80 px-4 py-2 dark:border-neutral-800 dark:bg-neutral-950/60">
               {unanchored.map((c) => (
                 <CommentCallout key={c.id} comment={c} />
+              ))}
+              {unanchoredDrafts.map((d) => (
+                <PrDraftCallout
+                  key={d.id}
+                  draft={d}
+                  onUpdate={onUpdatePrDraft}
+                  onPost={onPostPrDraft}
+                  onOpenExternal={onOpenExternal}
+                />
               ))}
             </div>
           )}
@@ -602,6 +1084,14 @@ export function FileDiffCard({
                       hunk={hunk}
                       highlightedLines={highlightedLines}
                       commentsByLine={byLine}
+                      draftsByLine={draftsByLine}
+                      composing={composing}
+                      onStartCompose={onAddPrComment ? (t) => setComposing(t) : undefined}
+                      onSubmitCompose={handleSubmitCompose}
+                      onCancelCompose={() => setComposing(null)}
+                      onUpdatePrDraft={onUpdatePrDraft}
+                      onPostPrDraft={onPostPrDraft}
+                      onOpenExternal={onOpenExternal}
                       readyTick={readyTick}
                     />
                   ))}
@@ -627,6 +1117,14 @@ export function FileDiffCard({
                       hunk={hunk}
                       highlightedLines={highlightedLines}
                       commentsByLine={byLine}
+                      draftsByLine={draftsByLine}
+                      composing={composing}
+                      onStartCompose={onAddPrComment ? (t) => setComposing(t) : undefined}
+                      onSubmitCompose={handleSubmitCompose}
+                      onCancelCompose={() => setComposing(null)}
+                      onUpdatePrDraft={onUpdatePrDraft}
+                      onPostPrDraft={onPostPrDraft}
+                      onOpenExternal={onOpenExternal}
                       readyTick={readyTick}
                     />
                   ))}
@@ -654,12 +1152,22 @@ export function DiffViewer({
   entries,
   layout,
   viewedFiles,
-  onToggleViewed
+  onToggleViewed,
+  prDrafts = [],
+  onAddPrComment,
+  onUpdatePrDraft,
+  onPostPrDraft,
+  onOpenExternal
 }: {
   entries: readonly DiffViewerEntry[]
   layout: DiffLayout
   viewedFiles: ReadonlySet<string>
   onToggleViewed: (file: string) => void
+  prDrafts?: readonly PrCommentDraft[]
+  onAddPrComment?: (input: { path: string; line: number; side: PrCommentDraftSide; body: string }) => Promise<void> | void
+  onUpdatePrDraft?: (draftId: string, patch: { body?: string; status?: PrCommentDraftStatus }) => Promise<void> | void
+  onPostPrDraft?: (draftId: string) => Promise<void> | void
+  onOpenExternal?: (url: string) => void
 }) {
   if (entries.length === 0) {
     return (
@@ -680,10 +1188,15 @@ export function DiffViewer({
           hiddenHunkCount={entry.hiddenHunkCount}
           highlightedLines={entry.highlightedLines}
           comments={entry.comments}
+          prDrafts={prDrafts}
           layout={layout}
           defaultCollapsed={entry.defaultCollapsed}
           viewed={viewedFiles.has(entry.file)}
           onToggleViewed={() => onToggleViewed(entry.file)}
+          onAddPrComment={onAddPrComment}
+          onUpdatePrDraft={onUpdatePrDraft}
+          onPostPrDraft={onPostPrDraft}
+          onOpenExternal={onOpenExternal}
         />
       ))}
     </div>

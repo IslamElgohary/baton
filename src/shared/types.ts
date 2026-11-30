@@ -98,6 +98,27 @@ export interface PrCommentDraft {
   error?: string
 }
 
+export type PrReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
+
+export interface AddPrCommentInput {
+  kind: PrCommentDraftKind
+  path?: string
+  line?: number
+  side?: PrCommentDraftSide
+  body: string
+  status?: 'draft' | 'approved'
+}
+
+export interface SubmitPrReviewInput {
+  event: PrReviewEvent
+  body?: string
+}
+
+export interface SubmitPrReviewResult {
+  url: string
+  postedCount: number
+}
+
 export type Attention = 'question' | 'done' | 'failed'
 
 /** A board in the sidebar list, with how many of its cards want the user's attention. */
