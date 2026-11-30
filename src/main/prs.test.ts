@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createPrs, type GhRunner } from './prs'
+import { buildPrSeedPrompt, createPrs, MAX_DIFF_CHARS, type GhRunner } from './prs'
+import type { Task } from '../shared/types'
 import type { ExecResult } from './harnesses/types'
 
 function fakeGh(handler: (args: string[], cwd: string) => ExecResult) {
@@ -198,5 +199,224 @@ describe('createPrs', () => {
     }))
     const prs = createPrs({ gh })
     await expect(prs.list('/repos/my-app')).rejects.toThrow('HTTP 502: Bad Gateway')
+  })
+})
+
+function fakeDb(existingTask?: Task) {
+  const tasks = new Map<number, Task>()
+  if (existingTask) tasks.set(existingTask.id, existingTask)
+  let nextId = 100
+  return {
+    getBoard: (boardId: number) => ({
+      board: { id: boardId, name: 'App', repo_path: '/repos/my-app', base_branch: 'main', finish_mode: 'pr' as const },
+      columns: [{ id: 1, board_id: boardId, name: 'Todo', position: 0, is_done: 0, finish_on_enter: 0, trigger: null }],
+      tasks: [...tasks.values()],
+      epics: []
+    }),
+    findTaskByPr: (boardId: number, prNumber: number) =>
+      [...tasks.values()].find((t) => t.board_id === boardId && t.pr_number === prNumber),
+    createTask: (boardId: number, columnId: number, title: string, description = '') => {
+      const id = nextId++
+      tasks.set(id, {
+        id,
+        board_id: boardId,
+        epic_id: null,
+        column_id: columnId,
+        position: 0,
+        title,
+        description,
+        branch: null,
+        worktree_path: null,
+        status: 'todo',
+        artifacts: 0,
+        blocked_by: [],
+        blocked: false,
+        resolved: false,
+        auto_start: 0,
+        merged_at: null,
+        merge_base: null,
+        pr_url: null,
+        pr_number: null,
+        published_at: null,
+        finished_at: null,
+        harness: null,
+        model: null,
+        attention: null
+      })
+      return id
+    },
+    setTaskState: (id: number, patch: { branch?: string; worktree_path?: string | null; pr_number?: number | null }) => {
+      const t = tasks.get(id)!
+      Object.assign(t, patch)
+    },
+    getTask: (id: number) => tasks.get(id)!
+  }
+}
+
+function fakeGit() {
+  const fetched: Array<{ repo: string; prNumber: number; branch: string }> = []
+  const worktrees: Array<{ repo: string; base: string; branch: string; dir: string }> = []
+  return {
+    fetched,
+    worktrees,
+    fetchPrHead: async (repo: string, prNumber: number, branch: string) => {
+      fetched.push({ repo, prNumber, branch })
+    },
+    ensureWorktree: async (repo: string, base: string, branch: string, dir: string) => {
+      worktrees.push({ repo, base, branch, dir })
+    }
+  }
+}
+
+describe('getPrContext', () => {
+  it('assembles PR context, fetches head ref, creates card and worktree', async () => {
+    const { gh, calls } = fakeGh((args) => {
+      if (args[1] === 'view') {
+        return {
+          code: 0,
+          stderr: '',
+          stdout: JSON.stringify({
+            title: 'Fix login bug',
+            body: 'Fixes #12',
+            headRefName: 'fix/login',
+            baseRefName: 'main',
+            files: [{ path: 'src/auth.ts' }, { path: 'src/auth.test.ts' }],
+            comments: [{ author: { login: 'alice' }, body: 'Looks good!' }],
+            reviews: [{ author: { login: 'bob' }, state: 'CHANGES_REQUESTED', body: 'Add a test' }],
+            statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+            isCrossRepository: false
+          })
+        }
+      }
+      return { code: 0, stderr: '', stdout: 'diff --git a/src/auth.ts b/src/auth.ts\n+fixed' }
+    })
+
+    const db = fakeDb()
+    const git = fakeGit()
+    const prs = createPrs({ gh, db, git, worktreeRoot: '/tmp/wt' })
+
+    const res = await prs.getPrContext(1, 42)
+    expect(res.reused).toBe(false)
+    expect(res.task.pr_number).toBe(42)
+    expect(res.task.branch).toBe('fix/login')
+    expect(res.task.worktree_path).toBe('/tmp/wt/100')
+    expect(git.fetched).toEqual([{ repo: '/repos/my-app', prNumber: 42, branch: 'fix/login' }])
+    expect(git.worktrees).toEqual([{ repo: '/repos/my-app', base: 'main', branch: 'fix/login', dir: '/tmp/wt/100' }])
+    expect(calls.map((c) => c.args[1])).toEqual(['view', 'diff'])
+    expect(res.context?.files).toEqual(['src/auth.ts', 'src/auth.test.ts'])
+    expect(res.context?.checks).toBe('passing')
+  })
+
+  it('truncates large diffs with a clear truncation note', async () => {
+    const longDiff = 'x'.repeat(MAX_DIFF_CHARS + 500)
+    const { gh } = fakeGh((args) => {
+      if (args[1] === 'view') {
+        return {
+          code: 0,
+          stderr: '',
+          stdout: JSON.stringify({
+            title: 'Big PR',
+            body: '',
+            headRefName: 'big',
+            baseRefName: 'main',
+            files: [],
+            comments: [],
+            reviews: [],
+            statusCheckRollup: [],
+            isCrossRepository: false
+          })
+        }
+      }
+      return { code: 0, stderr: '', stdout: longDiff }
+    })
+
+    const prs = createPrs({ gh, db: fakeDb(), git: fakeGit() })
+    const res = await prs.getPrContext(1, 7)
+    expect(res.context?.diffTruncated).toBe(true)
+    expect(res.context?.diff).toContain(`[diff truncated: showing first ${MAX_DIFF_CHARS} of ${longDiff.length} characters]`)
+  })
+
+  it('reuses an existing card for the same PR on the board', async () => {
+    const existing = fakeDb().createTask(1, 1, 'Existing PR card', 'desc')
+    const db = fakeDb({
+      id: existing,
+      board_id: 1,
+      epic_id: null,
+      column_id: 1,
+      position: 0,
+      title: 'Existing PR card',
+      description: 'desc',
+      branch: 'fix/login',
+      worktree_path: '/tmp/wt/99',
+      status: 'todo',
+      artifacts: 0,
+      blocked_by: [],
+      blocked: false,
+      resolved: false,
+      auto_start: 0,
+      merged_at: null,
+      merge_base: null,
+      pr_url: null,
+      pr_number: 42,
+      published_at: null,
+      finished_at: null,
+      harness: null,
+      model: null,
+      attention: null
+    })
+    const { gh, calls } = fakeGh(() => ({ code: 0, stdout: '', stderr: '' }))
+    const prs = createPrs({ gh, db, git: fakeGit() })
+
+    const res = await prs.getPrContext(1, 42)
+    expect(res.reused).toBe(true)
+    expect(res.task.id).toBe(existing)
+    expect(calls).toHaveLength(0)
+  })
+
+  it("rejects fork PRs with 'Fork PRs aren't supported yet'", async () => {
+    const { gh } = fakeGh(() => ({
+      code: 0,
+      stderr: '',
+      stdout: JSON.stringify({
+        title: 'Fork PR',
+        body: '',
+        headRefName: 'patch-1',
+        baseRefName: 'main',
+        files: [],
+        comments: [],
+        reviews: [],
+        statusCheckRollup: [],
+        isCrossRepository: true
+      })
+    }))
+
+    const prs = createPrs({ gh, db: fakeDb(), git: fakeGit() })
+    await expect(prs.getPrContext(1, 99)).rejects.toThrow("Fork PRs aren't supported yet")
+  })
+})
+
+describe('buildPrSeedPrompt', () => {
+  it('renders title, description, changed files, diff, review comments, and CI status', () => {
+    const prompt = buildPrSeedPrompt({
+      number: 42,
+      title: 'Fix login bug',
+      body: 'Resolves session timeout',
+      headRefName: 'fix/login',
+      baseRefName: 'main',
+      files: ['src/auth.ts'],
+      comments: [{ author: 'alice', body: 'Nice fix' }],
+      reviews: [{ author: 'bob', state: 'COMMENTED', body: 'Check edge case' }],
+      checks: 'failing',
+      diff: '+const ok = true',
+      diffTruncated: false
+    })
+
+    expect(prompt).toContain('# PR #42: Fix login bug')
+    expect(prompt).toContain('Resolves session timeout')
+    expect(prompt).toContain('- src/auth.ts')
+    expect(prompt).toContain('+const ok = true')
+    expect(prompt).toContain('**alice**: Nice fix')
+    expect(prompt).toContain('**bob** (COMMENTED): Check edge case')
+    expect(prompt).toContain('## CI Status\nfailing')
   })
 })
