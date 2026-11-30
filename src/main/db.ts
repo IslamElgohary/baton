@@ -80,7 +80,9 @@ const STEPS: Step[] = [
   // 7: consecutive automatic onFailure bounces per task
   ({ addColumn }) => { addColumn('tasks', 'failure_bounces', 'INTEGER NOT NULL DEFAULT 0') },
   // 8: per-card harness/model, overriding the column trigger's (NULL = use the column's)
-  ({ addColumn }) => { addColumn('tasks', 'harness', 'TEXT'); addColumn('tasks', 'model', 'TEXT') }
+  ({ addColumn }) => { addColumn('tasks', 'harness', 'TEXT'); addColumn('tasks', 'model', 'TEXT') },
+  // 9: PR number linking a card created from a pull request
+  ({ addColumn }) => { addColumn('tasks', 'pr_number', 'INTEGER') }
 ]
 
 /**
@@ -395,11 +397,15 @@ export function createDb(file: string) {
     },
     setTaskState(id: number, patch: {
       branch?: string; worktree_path?: string | null
-      merged_at?: string | null; merge_base?: string | null; pr_url?: string | null; finish_error?: string | null
+      merged_at?: string | null; merge_base?: string | null; pr_url?: string | null; pr_number?: number | null; finish_error?: string | null
       published_at?: string | null; finished_at?: string | null
       auto_start?: number; attention?: Attention | null; failure_bounces?: number
     }) {
       for (const [k, v] of Object.entries(patch)) run(`UPDATE tasks SET ${k} = ? WHERE id = ?`, v, id)
+    },
+    findTaskByPr(boardId: number, prNumber: number): Task | undefined {
+      const row = get<RawTask>('SELECT * FROM tasks WHERE board_id = ? AND pr_number = ? LIMIT 1', boardId, prNumber)
+      return row ? this.getTask(row.id) : undefined
     },
     deleteTask(id: number) {
       tx(() => {
