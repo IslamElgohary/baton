@@ -77,7 +77,7 @@ app.whenReady().then(async () => {
     if (!bin) return { code: 127, stdout: '', stderr: 'GitHub CLI (gh) not found on PATH. Install it and run `gh auth login`.' }
     return exec(bin, args, { cwd, timeoutMs: 120_000 })
   }
-  const prs = createPrs({ gh })
+  const prs = createPrs({ gh, db, git })
   const finisher = createFinisher({ db, git, push, notify, isActive: runner.isActive, gh })
   const api = createApi({
     db, runner, breakdowns, finisher, prs, git, harnesses, exec, resolveBin, openTerminal,

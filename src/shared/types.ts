@@ -60,6 +60,8 @@ export interface Task {
   merge_base: string | null
   /** Set once finished by opening a pull request. */
   pr_url: string | null
+  /** PR number when the card was created from a pull request. */
+  pr_number: number | null
   /** Set once finished by pushing the branch (publish mode). */
   published_at: string | null
   /** Set once a finish ran in notify mode: the card is done, nothing was merged, pushed or opened. */
