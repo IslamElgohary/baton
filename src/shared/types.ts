@@ -78,6 +78,23 @@ export interface Task {
   attention: Attention | null
   /** Consecutive automatic onFailure bounces for this task. */
   failure_bounces: number
+  /** Proposed PR comments awaiting review/approval. */
+  pr_comment_drafts: PrCommentDraft[] | null
+}
+
+export type PrCommentDraftKind = 'general' | 'inline'
+export type PrCommentDraftSide = 'LEFT' | 'RIGHT'
+export type PrCommentDraftStatus = 'draft' | 'approved' | 'posted' | 'discarded'
+
+export interface PrCommentDraft {
+  id: string
+  kind: PrCommentDraftKind
+  path?: string
+  line?: number
+  side?: PrCommentDraftSide
+  body: string
+  status: PrCommentDraftStatus
+  url?: string
 }
 
 export type Attention = 'question' | 'done' | 'failed'

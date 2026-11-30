@@ -1,0 +1,152 @@
+import { useState } from 'react'
+import type { PrCommentDraft, PrCommentDraftStatus } from '../../shared/types'
+import { call, type Act } from './api'
+
+interface Props {
+  taskId: number
+  drafts: PrCommentDraft[]
+  act: Act
+}
+
+const STATUS_STYLES: Record<PrCommentDraftStatus, string> = {
+  draft: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-700 dark:text-zinc-200',
+  approved: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300',
+  posted: 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300',
+  discarded: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300'
+}
+
+export function PrCommentDraftsPanel({ taskId, drafts, act }: Props) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editBody, setEditBody] = useState('')
+
+  const startEdit = (draft: PrCommentDraft) => {
+    setEditingId(draft.id)
+    setEditBody(draft.body)
+  }
+
+  const cancelEdit = () => {
+    setEditingId(null)
+    setEditBody('')
+  }
+
+  const saveEdit = async (draftId: string) => {
+    const trimmed = editBody.trim()
+    if (!trimmed) return
+    await act(call('updatePrCommentDraft', taskId, draftId, { body: trimmed }))
+    setEditingId(null)
+    setEditBody('')
+  }
+
+  const setStatus = (draftId: string, status: PrCommentDraftStatus) => {
+    void act(call('updatePrCommentDraft', taskId, draftId, { status }))
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/50">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
+          PR Comment Drafts ({drafts.length})
+        </h3>
+      </div>
+
+      {drafts.length === 0 ? (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          No comment drafts yet. Ask the agent to draft PR comments.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {drafts.map((draft) => {
+            const isEditing = editingId === draft.id
+            const canApprove = draft.status === 'draft'
+            const canDiscard = draft.status === 'draft' || draft.status === 'approved'
+            const isPosted = draft.status === 'posted'
+
+            return (
+              <div
+                key={draft.id}
+                className="rounded border border-zinc-200 bg-white p-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+              >
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                      {draft.kind}
+                    </span>
+                    {draft.kind === 'inline' && draft.path && (
+                      <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                        {draft.path}:{draft.line}
+                        {draft.side ? ` (${draft.side})` : ''}
+                      </span>
+                    )}
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${STATUS_STYLES[draft.status]}`}>
+                      {draft.status}
+                    </span>
+                  </div>
+
+                  {!isPosted && !isEditing && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(draft)}
+                        className="rounded border border-zinc-300 px-2 py-0.5 text-[11px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                      >
+                        Edit
+                      </button>
+                      {canApprove && (
+                        <button
+                          type="button"
+                          onClick={() => setStatus(draft.id, 'approved')}
+                          className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-700"
+                        >
+                          Approve
+                        </button>
+                      )}
+                      {canDiscard && (
+                        <button
+                          type="button"
+                          onClick={() => setStatus(draft.id, 'discarded')}
+                          className="rounded bg-red-600 px-2 py-0.5 text-[11px] text-white hover:bg-red-700"
+                        >
+                          Discard
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {isEditing ? (
+                  <div className="space-y-1.5">
+                    <textarea
+                      value={editBody}
+                      onChange={(e) => setEditBody(e.target.value)}
+                      rows={3}
+                      className="w-full rounded border border-zinc-300 bg-white p-1.5 text-xs text-zinc-900 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={cancelEdit}
+                        className="rounded border border-zinc-300 px-2 py-0.5 text-[11px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void saveEdit(draft.id)}
+                        disabled={!editBody.trim()}
+                        className="rounded bg-blue-600 px-2 py-0.5 text-[11px] text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="whitespace-pre-wrap text-zinc-800 dark:text-zinc-200">{draft.body}</p>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}

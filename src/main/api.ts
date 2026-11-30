@@ -75,6 +75,13 @@ export function createApi(d: ApiDeps) {
       if (!d.reviewGuides) throw new Error('Review guides are not configured')
       return d.reviewGuides.start(boardId, number, opts)
     },
+    updatePrCommentDraft(
+      taskId: number,
+      draftId: string,
+      patch: { body?: string; status?: import('../shared/types').PrCommentDraftStatus }
+    ) {
+      return d.db.updatePrCommentDraft(taskId, draftId, patch)
+    },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
       if (!dir) return null

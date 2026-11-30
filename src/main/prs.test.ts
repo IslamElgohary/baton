@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { buildPrSeedPrompt, createPrs, MAX_DIFF_CHARS, type GhRunner } from './prs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDb } from './db'
+import {
+  applyPrCommentDraftPatch,
+  buildPrSeedPrompt,
+  createPrs,
+  MAX_DIFF_CHARS,
+  parsePrCommentDrafts,
+  PR_COMMENTS_ARTIFACT,
+  transitionPrCommentDraft,
+  type GhRunner
+} from './prs'
 import type { Task } from '../shared/types'
 import type { ExecResult } from './harnesses/types'
 
@@ -418,5 +431,103 @@ describe('buildPrSeedPrompt', () => {
     expect(prompt).toContain('**alice**: Nice fix')
     expect(prompt).toContain('**bob** (COMMENTED): Check edge case')
     expect(prompt).toContain('## CI Status\nfailing')
+    expect(prompt).toContain('Only draft comments when the user asks')
+    expect(prompt).toContain('Never post comments, reviews, or anything to GitHub directly')
+    expect(prompt).toContain(PR_COMMENTS_ARTIFACT)
+  })
+})
+
+describe('parsePrCommentDrafts', () => {
+  it('parses valid general and inline drafts and drops invalid rows', () => {
+    const raw = JSON.stringify([
+      { kind: 'general', body: '  Overall looks good  ' },
+      { kind: 'inline', path: 'src/a.ts', line: 12, side: 'RIGHT', body: 'Handle null here' },
+      { kind: 'inline', path: 'src/b.ts', line: 5, side: 'INVALID', body: 'Kept without invalid side' },
+      { kind: 'inline', path: '', line: 3, body: 'Missing path -> dropped' },
+      { kind: 'inline', path: 'src/c.ts', line: 0, body: 'Non-positive line -> dropped' },
+      { kind: 'inline', path: 'src/c.ts', line: 3.5, body: 'Non-integer line -> dropped' },
+      { kind: 'general', body: '   ' },
+      { kind: 'unknown', body: 'Invalid kind -> dropped' },
+      null
+    ])
+
+    const parsed = parsePrCommentDrafts(raw)
+    expect(parsed).not.toBeNull()
+    expect(parsed).toHaveLength(3)
+    expect(parsed![0]).toMatchObject({ kind: 'general', body: 'Overall looks good', status: 'draft' })
+    expect(parsed![0].id).toBeTruthy()
+    expect(parsed![1]).toMatchObject({ kind: 'inline', path: 'src/a.ts', line: 12, side: 'RIGHT', body: 'Handle null here', status: 'draft' })
+    expect(parsed![2]).toMatchObject({ kind: 'inline', path: 'src/b.ts', line: 5, body: 'Kept without invalid side', status: 'draft' })
+    expect(parsed![2].side).toBeUndefined()
+  })
+
+  it('parses fenced json blocks', () => {
+    const text = 'Here are the drafts:\n```json\n[{"kind":"general","body":"Nice PR"}]\n```'
+    const parsed = parsePrCommentDrafts(text)
+    expect(parsed).toHaveLength(1)
+    expect(parsed![0].body).toBe('Nice PR')
+  })
+
+  it('returns null for bad JSON, non-array JSON, or empty valid rows', () => {
+    expect(parsePrCommentDrafts('not json')).toBeNull()
+    expect(parsePrCommentDrafts('{"kind":"general","body":"hi"}')).toBeNull()
+    expect(parsePrCommentDrafts('[]')).toBeNull()
+    expect(parsePrCommentDrafts('[{"kind":"inline","body":"missing path and line"}]')).toBeNull()
+  })
+})
+
+describe('PR comment draft status transitions', () => {
+  const base = { id: 'd1', kind: 'general' as const, body: 'Check this', status: 'draft' as const }
+
+  it('allows valid transitions', () => {
+    const approved = transitionPrCommentDraft(base, 'approved')
+    expect(approved.status).toBe('approved')
+    const posted = transitionPrCommentDraft(approved, 'posted')
+    expect(posted.status).toBe('posted')
+    const discarded = transitionPrCommentDraft(base, 'discarded')
+    expect(discarded.status).toBe('discarded')
+    const reopened = transitionPrCommentDraft(discarded, 'draft')
+    expect(reopened.status).toBe('draft')
+  })
+
+  it('throws on invalid transitions', () => {
+    const posted = { ...base, status: 'posted' as const }
+    expect(() => transitionPrCommentDraft(posted, 'draft')).toThrow(/Cannot transition/)
+    expect(() => transitionPrCommentDraft(posted, 'discarded')).toThrow(/Cannot transition/)
+  })
+
+  it('applies body edits and status patches', () => {
+    const next = applyPrCommentDraftPatch([base], 'd1', { body: '  Updated body  ', status: 'approved' })
+    expect(next[0]).toMatchObject({ id: 'd1', body: 'Updated body', status: 'approved' })
+    expect(() => applyPrCommentDraftPatch([base], 'd1', { body: '   ' })).toThrow(/empty/)
+    expect(() => applyPrCommentDraftPatch([base], 'missing', { status: 'approved' })).toThrow(/not found/)
+  })
+})
+
+describe('DB persistence for PR comment drafts', () => {
+  it('persists and updates drafts on a task', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'baton-prs-db-'))
+    try {
+      const db = createDb(join(dir, 'test.db'))
+      const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'claude')
+      const { columns } = db.getBoard(boardId)
+      const taskId = db.createTask(boardId, columns[0].id, 'PR #1') as unknown as number
+
+      expect(db.getTask(taskId).pr_comment_drafts).toBeNull()
+
+      const drafts = [
+        { id: 'c1', kind: 'general' as const, body: 'Initial', status: 'draft' as const },
+        { id: 'c2', kind: 'inline' as const, path: 'src/x.ts', line: 10, body: 'Nit', status: 'draft' as const }
+      ]
+      db.setPrCommentDrafts(taskId, drafts)
+      expect(db.getTask(taskId).pr_comment_drafts).toEqual(drafts)
+
+      db.updatePrCommentDraft(taskId, 'c1', { body: 'Edited', status: 'approved' })
+      const updated = db.getTask(taskId).pr_comment_drafts!
+      expect(updated[0]).toMatchObject({ id: 'c1', body: 'Edited', status: 'approved' })
+      expect(updated[1]).toMatchObject({ id: 'c2', status: 'draft' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
