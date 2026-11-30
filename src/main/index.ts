@@ -53,10 +53,17 @@ app.whenReady().then(async () => {
 
   const db = createDb(join(app.getPath('userData'), 'baton.db'))
   db.recover()
+  const activeNotifications = new Set<Notification>()
   const notify = (kind: NotifyKind, title: string, body: string) => {
     if (!db.getSettings().notifications[kind]) return
     const n = new Notification({ title, body: body.slice(0, 200) })
+    activeNotifications.add(n)
     n.on('click', showWindow)
+    n.on('close', () => activeNotifications.delete(n))
+    n.on('failed', (_e, err) => {
+      activeNotifications.delete(n)
+      console.warn('notification failed:', err)
+    })
     n.show()
   }
   const { push } = createEpicWatcher({ db, push: rawPush, notify })
