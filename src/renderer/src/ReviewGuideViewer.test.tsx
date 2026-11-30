@@ -48,7 +48,9 @@ const task: Task = {
   finish_error: null,
   archived_at: null,
   attention: null,
-  failure_bounces: 0
+  failure_bounces: 0,
+  pr_number: null,
+  pr_comment_drafts: []
 }
 
 const sampleGuideJson = JSON.stringify({

@@ -117,13 +117,17 @@ describe('parseReviewGuide', () => {
             description: 'Desc',
             files: [],
             hunks: [{ file: '.\\src\\a.ts', startLine: 5, endLine: 10 }],
-            comments: [{ file: '/src/b.ts', line: 3, severity: 'unknown', body: 'Check this' }]
+            comments: [
+              { file: '/src/b.ts', line: 3, severity: 'unknown', body: 'Check this' },
+              { file: '/src/b.ts', line: 4, severity: 'issue', body: 'Fix this issue' }
+            ]
           }
         ]
       })
     )
     expect(guide?.steps[0].files).toEqual(['src/a.ts', 'src/b.ts'])
     expect(guide?.steps[0].comments[0].severity).toBe('info')
+    expect(guide?.steps[0].comments[1].severity).toBe('error')
     expect(normalizeGuidePath('./foo\\bar/baz.ts')).toBe('foo/bar/baz.ts')
   })
 

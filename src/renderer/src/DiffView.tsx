@@ -1,5 +1,10 @@
 import { useState } from 'react'
-import { parseUnifiedDiff } from '../../shared/reviewGuide'
+import { parseUnifiedDiff, type DiffLine } from '../../shared/diff'
+
+function formatDiffLine(line: DiffLine): string {
+  const prefix = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
+  return `${prefix}${line.content}`
+}
 
 export function DiffView({ diff, maxHeight = 'max-h-96' }: { diff: string; maxHeight?: string }) {
   const files = parseUnifiedDiff(diff)
@@ -31,15 +36,15 @@ export function DiffView({ diff, maxHeight = 'max-h-96' }: { diff: string; maxHe
   return (
     <div className={`mt-2 ${maxHeight} space-y-2 overflow-auto`}>
       {files.map((f) => {
-        const isCollapsed = Boolean(collapsed[f.file])
+        const isCollapsed = Boolean(collapsed[f.path])
         return (
-          <div key={f.file} className="overflow-hidden rounded border border-neutral-200 dark:border-neutral-800">
+          <div key={f.path} className="overflow-hidden rounded border border-neutral-200 dark:border-neutral-800">
             <button
               type="button"
-              onClick={() => setCollapsed((prev) => ({ ...prev, [f.file]: !prev[f.file] }))}
+              onClick={() => setCollapsed((prev) => ({ ...prev, [f.path]: !prev[f.path] }))}
               className="flex w-full items-center justify-between bg-neutral-100 px-2.5 py-1.5 text-left font-mono text-xs font-medium text-neutral-800 hover:bg-neutral-200/70 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
-              <span className="truncate">{f.file}</span>
+              <span className="truncate">{f.path}</span>
               <span className="ml-2 shrink-0 text-[10px] text-neutral-500">{isCollapsed ? 'Show' : 'Hide'}</span>
             </button>
             {!isCollapsed && (
@@ -48,18 +53,19 @@ export function DiffView({ diff, maxHeight = 'max-h-96' }: { diff: string; maxHe
                   ? f.hunks.map((h, hi) => (
                       <div key={hi} className={hi > 0 ? 'mt-2' : ''}>
                         <div className={color(h.header)}>{h.header}</div>
-                        {h.lines.map((l, li) => (
-                          <div key={li} className={color(l)}>
-                            {l || ' '}
-                          </div>
-                        ))}
+                        {h.lines.map((l, li) => {
+                          const text = formatDiffLine(l)
+                          return (
+                            <div key={li} className={color(text)}>
+                              {text || ' '}
+                            </div>
+                          )
+                        })}
                       </div>
                     ))
-                  : f.headerLines.map((l, li) => (
-                      <div key={li} className={color(l)}>
-                        {l || ' '}
-                      </div>
-                    ))}
+                  : (
+                      <div className="text-neutral-500">{f.binary ? 'Binary file' : `(${f.status})`}</div>
+                    )}
               </pre>
             )}
           </div>

@@ -42,11 +42,11 @@ export function normalizeGuidePath(path: string): string {
   return path.trim().replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '')
 }
 
-/** Map raw severity strings (`error`/`critical`, `warning`/`warn`, else `info`). */
+/** Map raw severity strings (`error`/`critical`/`issue`, `warning`/`warn`, else `info`). */
 export function normalizeSeverity(raw: unknown): CommentSeverity {
   if (typeof raw !== 'string') return 'info'
   const lower = raw.trim().toLowerCase()
-  if (lower === 'error' || lower === 'critical') return 'error'
+  if (lower === 'error' || lower === 'critical' || lower === 'issue') return 'error'
   if (lower === 'warning' || lower === 'warn') return 'warning'
   return 'info'
 }
