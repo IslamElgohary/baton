@@ -8,6 +8,7 @@ import { createApi } from './api'
 import { createBreakdowns } from './breakdown'
 import { createFinisher } from './finish'
 import { createPrs } from './prs'
+import { createReviewGuides } from './reviewGuide'
 import { createDb } from './db'
 import { createGit } from './git'
 import { harnesses } from './harnesses'
@@ -78,9 +79,10 @@ app.whenReady().then(async () => {
     return exec(bin, args, { cwd, timeoutMs: 120_000 })
   }
   const prs = createPrs({ gh, db, git })
+  const reviewGuides = createReviewGuides({ db, git, prs, harnesses, resolveBin, spawn })
   const finisher = createFinisher({ db, git, push, notify, isActive: runner.isActive, gh })
   const api = createApi({
-    db, runner, breakdowns, finisher, prs, git, harnesses, exec, resolveBin, openTerminal,
+    db, runner, breakdowns, finisher, prs, reviewGuides, git, harnesses, exec, resolveBin, openTerminal,
     pickDirectory: async () => {
       const r = await dialog.showOpenDialog({ properties: ['openDirectory'], message: 'Choose a git repository' })
       return r.canceled ? null : r.filePaths[0]
