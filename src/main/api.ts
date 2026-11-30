@@ -69,6 +69,13 @@ export function createApi(d: ApiDeps) {
       }
       return { task: d.db.getTask(res.task.id), reused: res.reused }
     },
+    updatePrCommentDraft(
+      taskId: number,
+      draftId: string,
+      patch: { body?: string; status?: import('../shared/types').PrCommentDraftStatus }
+    ) {
+      return d.db.updatePrCommentDraft(taskId, draftId, patch)
+    },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
       if (!dir) return null

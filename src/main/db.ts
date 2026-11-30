@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { Artifact, Attention, Board, BoardData, BoardSummary, Column, DraftTask, Epic, FinishMode, Run, SessionEvent, Settings, Task, TaskStatus, Trigger } from '../shared/types'
+import type { Artifact, Attention, Board, BoardData, BoardSummary, Column, DraftTask, Epic, FinishMode, PrCommentDraft, PrCommentDraftStatus, Run, SessionEvent, Settings, Task, TaskStatus, Trigger } from '../shared/types'
+import { applyPrCommentDraftPatch } from './prs'
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -82,7 +83,9 @@ const STEPS: Step[] = [
   // 8: per-card harness/model, overriding the column trigger's (NULL = use the column's)
   ({ addColumn }) => { addColumn('tasks', 'harness', 'TEXT'); addColumn('tasks', 'model', 'TEXT') },
   // 9: PR number linking a card created from a pull request
-  ({ addColumn }) => { addColumn('tasks', 'pr_number', 'INTEGER') }
+  ({ addColumn }) => { addColumn('tasks', 'pr_number', 'INTEGER') },
+  // 10: proposed PR comments awaiting review/approval
+  ({ addColumn }) => { addColumn('tasks', 'pr_comment_drafts_json', 'TEXT') }
 ]
 
 /**
@@ -174,8 +177,12 @@ export function createDb(file: string) {
   }
   // Drops legacy columns (the old events blob, log, prompt).
   const toRun = ({ events: _blob, log: _log, prompt: _prompt, ...r }: Row): Run => r as unknown as Run
-  const toTask = (r: Row): Task => ({
-    ...r, blocked_by: r.blocked_by ? String(r.blocked_by).split(',').map(Number) : [], blocked: !!r.blocked, resolved: !!r.resolved
+  const toTask = ({ pr_comment_drafts_json, ...r }: Row): Task => ({
+    ...r,
+    blocked_by: r.blocked_by ? String(r.blocked_by).split(',').map(Number) : [],
+    blocked: !!r.blocked,
+    resolved: !!r.resolved,
+    pr_comment_drafts: pr_comment_drafts_json ? JSON.parse(pr_comment_drafts_json as string) : null
   }) as Task
   const toEpic = ({ draft_json, ...e }: Row): Epic => ({ ...e, draft: draft_json ? JSON.parse(draft_json as string) : null }) as Epic
   const blockersOf = (taskId: number) =>
@@ -406,6 +413,17 @@ export function createDb(file: string) {
     findTaskByPr(boardId: number, prNumber: number): Task | undefined {
       const row = get<RawTask>('SELECT * FROM tasks WHERE board_id = ? AND pr_number = ? LIMIT 1', boardId, prNumber)
       return row ? this.getTask(row.id) : undefined
+    },
+    setPrCommentDrafts(taskId: number, drafts: PrCommentDraft[] | null) {
+      mustTask(taskId)
+      run('UPDATE tasks SET pr_comment_drafts_json = ? WHERE id = ?', drafts && drafts.length > 0 ? JSON.stringify(drafts) : null, taskId)
+    },
+    updatePrCommentDraft(taskId: number, draftId: string, patch: { body?: string; status?: PrCommentDraftStatus }): PrCommentDraft[] {
+      const task = mustTask(taskId)
+      const current = task.pr_comment_drafts ?? []
+      const next = applyPrCommentDraftPatch(current, draftId, patch)
+      run('UPDATE tasks SET pr_comment_drafts_json = ? WHERE id = ?', next.length > 0 ? JSON.stringify(next) : null, taskId)
+      return next
     },
     deleteTask(id: number) {
       tx(() => {
