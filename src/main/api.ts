@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { existsSync } from 'node:fs'
-import { NOTIFY_KINDS, type Column, type DraftTask, type FinishMode, type HarnessInfo, type Settings, type Trigger } from '../shared/types'
+import { NOTIFY_KINDS, type Column, type DraftTask, type FinishMode, type HarnessInfo, type ReviewGuideData, type Settings, type Trigger } from '../shared/types'
+import { parseReviewGuide } from '../shared/reviewGuide'
 import { compactDraft, type Breakdowns } from './breakdown'
 import type { Finisher } from './finish'
 import type { Prs } from './prs'
@@ -192,6 +193,21 @@ export function createApi(d: ApiDeps) {
       if (!t.branch) return '(no branch yet)'
       // After a local merge base...branch is empty: diff from where the branch left base instead.
       return t.merge_base ? d.git.diffRange(board.repo_path, t.merge_base, t.branch) : d.git.diffBranch(board.repo_path, board.base_branch, t.branch)
+    },
+    async getReviewGuide(taskId: number): Promise<ReviewGuideData> {
+      const artifacts = d.db.listArtifacts(taskId)
+      const guideArtifact = artifacts.find((a) => a.name === 'review-guide.json')
+      const guide = guideArtifact ? parseReviewGuide(guideArtifact.content) : null
+      const diff = await this.getChanges(taskId)
+      const comments = d.db.listReviewComments(taskId)
+      return { guide, diff, comments }
+    },
+    addReviewComment(taskId: number, stepId: string, body: string, file?: string, line?: number) {
+      if (!body.trim()) throw new Error('Comment cannot be empty')
+      return d.db.addReviewComment(taskId, stepId, body.trim(), file?.trim() || undefined, line)
+    },
+    deleteReviewComment(commentId: string) {
+      d.db.deleteReviewComment(commentId)
     },
     openPr(id: number) {
       const url = d.db.getTask(id).pr_url

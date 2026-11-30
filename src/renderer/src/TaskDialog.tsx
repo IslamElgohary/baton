@@ -5,8 +5,10 @@ import { StatusBadge } from './StatusBadge'
 import { Modal } from './Modal'
 import { Transcript } from './Transcript'
 import { AnswerBox } from './AnswerBox'
+import { DiffView } from './DiffView'
 import { Markdown } from './Markdown'
 import { PrCommentDraftsPanel } from './PrCommentDraftsPanel'
+import { ReviewGuide } from './ReviewGuide'
 
 interface Props {
   task: Task
@@ -122,6 +124,7 @@ export function TaskDialog({ task, board, tasks, columns, epics, harnesses = [],
 
         <AgentPicker task={task} column={column} harnesses={harnesses} act={act} />
 
+        <ReviewGuide taskId={task.id} artifactsCount={task.artifacts} />
         <FinishPanel task={task} board={board} busy={busy} act={act} />
 
         {(task.pr_number != null || (task.pr_comment_drafts?.length ?? 0) > 0) && (
@@ -373,19 +376,5 @@ export function FinishPanel({ task, board, busy, act }: { task: Task; board: Boa
       {task.finish_error && <div className="mt-2 rounded bg-red-50 p-2 text-xs whitespace-pre-wrap text-red-700 dark:bg-red-950 dark:text-red-300">{task.finish_error}</div>}
       {diff !== null && <DiffView diff={diff} />}
     </div>
-  )
-}
-
-function DiffView({ diff }: { diff: string }) {
-  const color = (l: string) =>
-    l.startsWith('+++') || l.startsWith('---') ? 'text-neutral-500'
-      : l.startsWith('+') ? 'text-green-700 dark:text-green-400'
-        : l.startsWith('-') ? 'text-red-700 dark:text-red-400'
-          : l.startsWith('@@') ? 'text-blue-600'
-            : l.startsWith('diff ') ? 'mt-2 font-semibold' : ''
-  return (
-    <pre className="mt-2 max-h-96 overflow-auto rounded bg-neutral-50 p-2 text-xs dark:bg-neutral-950">
-      {diff.split('\n').map((l, i) => <div key={i} className={color(l)}>{l || ' '}</div>)}
-    </pre>
   )
 }

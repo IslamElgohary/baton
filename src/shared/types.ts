@@ -230,3 +230,40 @@ export interface PrSummary {
   updatedAt: string
   url: string
 }
+
+export interface ReviewComment {
+  id: string
+  author: 'agent' | 'user'
+  file?: string
+  line?: number
+  severity?: 'info' | 'warning' | 'issue'
+  body: string
+  createdAt?: string
+  stepId?: string
+}
+
+export interface ReviewGuideHunkRef {
+  file: string
+  startLine?: number
+  endLine?: number
+}
+
+export interface ReviewGuideStep {
+  id: string
+  title: string
+  description: string
+  files: string[]
+  hunks?: ReviewGuideHunkRef[]
+  comments: ReviewComment[]
+}
+
+export interface ReviewGuide {
+  summary?: string
+  steps: ReviewGuideStep[]
+}
+
+export interface ReviewGuideData {
+  guide: ReviewGuide | null
+  diff: string
+  comments: ReviewComment[]
+}
