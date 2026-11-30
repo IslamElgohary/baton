@@ -192,3 +192,21 @@ export type PushEvent =
   | { type: 'changed' }
   | { type: 'session'; runId: number; taskId: number; event: SessionEvent }
   | { type: 'breakdown'; epicId: number; event: SessionEvent }
+
+export type PrState = 'OPEN' | 'CLOSED' | 'MERGED'
+export type PrCheckStatus = 'pending' | 'passing' | 'failing' | 'none'
+export type PrReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED'
+
+export interface PrSummary {
+  number: number
+  title: string
+  author: string
+  headRefName: string
+  headRepositoryOwner: string
+  isCrossRepository: boolean
+  state: PrState
+  checks: PrCheckStatus
+  reviewDecision: PrReviewDecision | null
+  updatedAt: string
+  url: string
+}
