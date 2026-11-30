@@ -80,7 +80,19 @@ const STEPS: Step[] = [
   // 7: consecutive automatic onFailure bounces per task
   ({ addColumn }) => { addColumn('tasks', 'failure_bounces', 'INTEGER NOT NULL DEFAULT 0') },
   // 8: per-card harness/model, overriding the column trigger's (NULL = use the column's)
-  ({ addColumn }) => { addColumn('tasks', 'harness', 'TEXT'); addColumn('tasks', 'model', 'TEXT') }
+  ({ addColumn }) => { addColumn('tasks', 'harness', 'TEXT'); addColumn('tasks', 'model', 'TEXT') },
+  // 9: persisted user comments on review guide steps
+  ({ exec }) => {
+    exec(`CREATE TABLE IF NOT EXISTS review_comments (
+      id TEXT PRIMARY KEY,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      step_id TEXT NOT NULL,
+      file TEXT,
+      line INTEGER,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`)
+  }
 ]
 
 /**
@@ -124,7 +136,9 @@ function defaultColumns(harness: string): { name: string; is_done?: number; trig
       'Task: {{task.title}}\n\n{{task.description}}\n\nPlan (artifact plan.md, may be empty):\n{{artifact.plan.md}}\n\nNotes from the previous step:\n{{prev.summary}}\n\nFindings from the last review (artifact review.md, empty before the first review):\n{{artifact.review.md}}\n\nImplement the task in this repository. If there are review findings, fix them. Commit your changes with a clear message, then summarize what you changed.') },
     { name: 'Review', failBack: true, trigger: t('read',
       'Task: {{task.title}}\n\n{{task.description}}\n\nReview these changes (branch {{branch}} vs {{base}}). Read the surrounding code as needed. ' +
-      'Save your findings as an artifact named review.md: bugs, risks and missing pieces, concisely (or "No issues found."). ' +
+      'Save a structured step-by-step review guide as an artifact named review-guide.json with shape: ' +
+      '{"summary":"...","steps":[{"id":"step-1","title":"...","description":"...","files":["path/to/file"],"hunks":[{"file":"path/to/file","startLine":1,"endLine":50}],"comments":[{"id":"c1","author":"agent","file":"path/to/file","line":10,"severity":"info|warning|issue","body":"..."}]}]}. ' +
+      'Also save your findings as an artifact named review.md: bugs, risks and missing pieces, concisely (or "No issues found."). ' +
       'If anything must be fixed before merging, end with [FAILED] and a one-line summary, and the task goes back to Build. ' +
       'Do not fail over style nits or optional suggestions.\n\n{{diff}}') },
     { name: 'Done', is_done: 1 }
@@ -479,6 +493,51 @@ export function createDb(file: string) {
         a.task_id, a.run_id, a.column_id, a.name, a.content)
     },
     listArtifacts: (taskId: number) => all<Artifact>('SELECT * FROM artifacts WHERE task_id = ? ORDER BY name', taskId),
+
+    listReviewComments(taskId: number) {
+      return all<{
+        id: string
+        task_id: number
+        step_id: string
+        file: string | null
+        line: number | null
+        body: string
+        created_at: string
+      }>('SELECT * FROM review_comments WHERE task_id = ? ORDER BY created_at, id', taskId).map((r) => ({
+        id: r.id,
+        author: 'user' as const,
+        stepId: r.step_id,
+        file: r.file ?? undefined,
+        line: r.line ?? undefined,
+        body: r.body,
+        createdAt: r.created_at
+      }))
+    },
+    addReviewComment(taskId: number, stepId: string, body: string, file?: string, line?: number) {
+      mustTask(taskId)
+      const id = `uc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      run(
+        'INSERT INTO review_comments (id, task_id, step_id, file, line, body) VALUES (?, ?, ?, ?, ?, ?)',
+        id,
+        taskId,
+        stepId,
+        file ?? null,
+        line ?? null,
+        body
+      )
+      return get<{
+        id: string
+        task_id: number
+        step_id: string
+        file: string | null
+        line: number | null
+        body: string
+        created_at: string
+      }>('SELECT * FROM review_comments WHERE id = ?', id)!
+    },
+    deleteReviewComment(id: string) {
+      run('DELETE FROM review_comments WHERE id = ?', id)
+    },
 
     lastSummary(taskId: number): string {
       return get<{ summary: string }>('SELECT summary FROM runs WHERE task_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1',
