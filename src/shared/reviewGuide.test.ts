@@ -1,92 +1,192 @@
 import { describe, expect, it } from 'vitest'
-import { parseReviewGuide, parseUnifiedDiff, sliceDiffForStep, unclaimedDiffFiles } from './reviewGuide'
+import { countComments, findReviewGuideArtifacts, normalizeGuidePath, parseReviewGuide } from './reviewGuide'
+import type { Artifact } from './types'
 
-const SAMPLE_DIFF = [
-  'diff --git a/src/a.ts b/src/a.ts',
-  'index 1111111..2222222 100644',
-  '--- a/src/a.ts',
-  '+++ b/src/a.ts',
-  '@@ -1,3 +1,4 @@',
-  ' line 1',
-  '+line 2 added',
-  ' line 3',
-  '@@ -20,3 +21,4 @@',
-  ' line 20',
-  '+line 21 added',
-  ' line 22',
-  'diff --git a/src/b.ts b/src/b.ts',
-  'new file mode 100644',
-  'index 0000000..3333333',
-  '--- /dev/null',
-  '+++ b/src/b.ts',
-  '@@ -0,0 +1,2 @@',
-  '+export const b = 1',
-  '+export const c = 2',
-].join('\n')
+const FORGOT_PIN_GUIDE = JSON.stringify({
+  summary: 'Implements the **Forgot PIN** recovery flow from the lock screen through OTP verification and PIN reset.',
+  steps: [
+    {
+      id: 'step-routing',
+      title: 'Step 1: Add Forgot PIN route & navigation',
+      description: 'Wires `/forgot-pin` in the router and adds the CTA button on `PinLockScreen`.',
+      files: ['./lib/router/app_router.dart', '/lib/features/auth/pin_lock_screen.dart'],
+      hunks: [
+        { file: 'lib/router/app_router.dart', startLine: 42, endLine: 55 },
+        { file: 'lib/features/auth/pin_lock_screen.dart', startLine: 118, endLine: 110 } // reversed -> clamped
+      ],
+      comments: [
+        {
+          id: 'c1',
+          author: 'claude',
+          file: 'lib/router/app_router.dart',
+          line: 48,
+          severity: 'info',
+          body: 'Route stays accessible while session is locked.'
+        }
+      ]
+    },
+    {
+      title: 'Step 2: OTP verification & rate-limit handling',
+      description: 'Validates OTP and clears old PIN key material before persisting the new PIN.',
+      files: ['lib/features/auth/forgot_pin_cubit.dart', 'test/features/auth/forgot_pin_cubit_test.dart'],
+      hunks: [{ file: 'lib/features/auth/forgot_pin_cubit.dart', startLine: 20, endLine: 64 }],
+      comments: [
+        {
+          author: 'reviewer',
+          file: 'lib/features/auth/forgot_pin_cubit.dart',
+          line: 51,
+          endLine: 56,
+          severity: 'warn',
+          body: 'Ensure old biometric token is invalidated if `clearKey()` throws.'
+        },
+        {
+          file: 'lib/features/auth/forgot_pin_cubit.dart',
+          line: 60,
+          severity: 'critical',
+          body: 'Missing retry backoff header check on `429`.'
+        }
+      ]
+    },
+    {
+      id: 'step-manual',
+      title: 'Step 3: Manual QA checklist',
+      description: '- Verify lock screen recovery on iOS and Android.\n- Confirm biometric re-enrollment prompt.',
+      files: [],
+      hunks: [],
+      comments: []
+    }
+  ]
+})
 
 describe('parseReviewGuide', () => {
-  it('parses valid raw JSON', () => {
-    const raw = JSON.stringify({
-      summary: 'Adds feature X',
-      steps: [
-        {
-          id: 'step-1',
-          title: 'Update A',
-          description: 'Changes in A',
-          files: ['src/a.ts'],
-          comments: [{ id: 'c1', author: 'agent', file: 'src/a.ts', line: 2, severity: 'warning', body: 'Check edge case' }],
-        },
-      ],
-    })
-    const guide = parseReviewGuide(raw)
+  it('parses and normalizes a multi-step review guide JSON payload', () => {
+    const guide = parseReviewGuide(FORGOT_PIN_GUIDE)
     expect(guide).not.toBeNull()
-    expect(guide?.summary).toBe('Adds feature X')
-    expect(guide?.steps).toHaveLength(1)
-    expect(guide?.steps[0].comments[0].severity).toBe('warning')
+    expect(guide!.summary).toContain('**Forgot PIN**')
+    expect(guide!.steps).toHaveLength(3)
+
+    const [s1, s2, s3] = guide!.steps
+    expect(s1.id).toBe('step-routing')
+    expect(s1.files).toEqual(['lib/router/app_router.dart', 'lib/features/auth/pin_lock_screen.dart'])
+    expect(s1.hunks[1]).toEqual({
+      file: 'lib/features/auth/pin_lock_screen.dart',
+      startLine: 110,
+      endLine: 118
+    })
+    expect(s1.comments[0]).toMatchObject({
+      id: 'c1',
+      author: 'claude',
+      file: 'lib/router/app_router.dart',
+      line: 48,
+      severity: 'info'
+    })
+
+    expect(s2.id).toBe('step-2')
+    expect(s2.comments).toHaveLength(2)
+    expect(s2.comments[0]).toMatchObject({
+      severity: 'warning',
+      line: 51,
+      endLine: 56
+    })
+    expect(s2.comments[1]).toMatchObject({
+      severity: 'error',
+      line: 60
+    })
+
+    expect(s3.hunks).toEqual([])
+    expect(s3.comments).toEqual([])
+
+    const counts = countComments(guide!.steps.flatMap((s) => s.comments))
+    expect(counts).toEqual({ total: 3, errors: 1, warnings: 1, infos: 1 })
   })
 
-  it('parses fenced json blocks', () => {
-    const raw = 'Here is the guide:\n```json\n{"steps":[{"title":"Step 1","description":"Desc","files":["src/b.ts"]}]}\n```'
-    const guide = parseReviewGuide(raw)
-    expect(guide?.steps).toHaveLength(1)
-    expect(guide?.steps[0].id).toBe('step-1')
-    expect(guide?.steps[0].files).toEqual(['src/b.ts'])
+  it('extracts a fenced ```json block when wrapped in prose', () => {
+    const wrapped = `Here is your review guide:\n\n\`\`\`json\n${FORGOT_PIN_GUIDE}\n\`\`\`\n`
+    const guide = parseReviewGuide(wrapped)
+    expect(guide).not.toBeNull()
+    expect(guide!.steps).toHaveLength(3)
   })
 
-  it('returns null for malformed or empty input', () => {
-    expect(parseReviewGuide('')).toBeNull()
-    expect(parseReviewGuide('not json')).toBeNull()
-    expect(parseReviewGuide('{"steps":[]}')).toBeNull()
+  it('includes files referenced only in hunks or comments and normalizes backslashes', () => {
+    const guide = parseReviewGuide(
+      JSON.stringify({
+        summary: 'Summary',
+        steps: [
+          {
+            title: 'Implicit files',
+            description: 'Desc',
+            files: [],
+            hunks: [{ file: '.\\src\\a.ts', startLine: 5, endLine: 10 }],
+            comments: [{ file: '/src/b.ts', line: 3, severity: 'unknown', body: 'Check this' }]
+          }
+        ]
+      })
+    )
+    expect(guide?.steps[0].files).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(guide?.steps[0].comments[0].severity).toBe('info')
+    expect(normalizeGuidePath('./foo\\bar/baz.ts')).toBe('foo/bar/baz.ts')
+  })
+
+  it('rejects tasks.json arrays, unrelated objects, empty guides, and malformed JSON', () => {
+    const tasksJson = JSON.stringify([
+      { title: 'Task 1', description: 'Do thing', blockedBy: [] }
+    ])
+    expect(parseReviewGuide(tasksJson)).toBeNull()
+    expect(parseReviewGuide('{"hello":"world"}')).toBeNull()
+    expect(parseReviewGuide('{"summary":"","steps":[]}')).toBeNull()
+    expect(parseReviewGuide('not json at all')).toBeNull()
+    expect(parseReviewGuide('42')).toBeNull()
   })
 })
 
-describe('parseUnifiedDiff & sliceDiffForStep', () => {
-  it('parses multi-file unified diffs into files and hunks', () => {
-    const parsed = parseUnifiedDiff(SAMPLE_DIFF)
-    expect(parsed).toHaveLength(2)
-    expect(parsed[0].file).toBe('src/a.ts')
-    expect(parsed[0].hunks).toHaveLength(2)
-    expect(parsed[1].file).toBe('src/b.ts')
-    expect(parsed[1].hunks).toHaveLength(1)
+describe('findReviewGuideArtifacts', () => {
+  const mkArtifact = (overrides: Partial<Artifact>): Artifact => ({
+    id: 1,
+    task_id: 10,
+    run_id: 1,
+    column_id: 3,
+    name: 'review-guide.json',
+    content: FORGOT_PIN_GUIDE,
+    updated_at: '2026-11-30 12:00:00',
+    ...overrides
   })
 
-  it('slices diff by file and hunk line range', () => {
-    const parsed = parseUnifiedDiff(SAMPLE_DIFF)
-    const sliced = sliceDiffForStep(parsed, {
-      files: ['src/a.ts'],
-      hunks: [{ file: 'src/a.ts', startLine: 1, endLine: 5 }],
-    })
-    expect(sliced).toContain('diff --git a/src/a.ts b/src/a.ts')
-    expect(sliced).toContain('+line 2 added')
-    expect(sliced).not.toContain('+line 21 added')
-    expect(sliced).not.toContain('src/b.ts')
-  })
+  it('ignores non-guide artifacts and sorts .json guides ahead of non-.json, newest updated_at first', () => {
+    const artifacts: Artifact[] = [
+      mkArtifact({ id: 1, name: 'plan.md', content: '# Plan\n1. Step one' }),
+      mkArtifact({
+        id: 2,
+        name: 'tasks.json',
+        content: '[{"title":"Build UI","description":"...","blockedBy":[]}]'
+      }),
+      mkArtifact({
+        id: 3,
+        name: 'notes.md',
+        content: '```json\n' + FORGOT_PIN_GUIDE + '\n```',
+        updated_at: '2026-11-30 15:00:00'
+      }),
+      mkArtifact({
+        id: 4,
+        name: 'review-old.json',
+        updated_at: '2026-11-30 11:00:00'
+      }),
+      mkArtifact({
+        id: 5,
+        name: 'review-latest.json',
+        updated_at: '2026-11-30 14:00:00'
+      }),
+      mkArtifact({
+        id: 6,
+        name: 'report.html',
+        content: FORGOT_PIN_GUIDE
+      })
+    ]
 
-  it('finds unclaimed diff files', () => {
-    const parsed = parseUnifiedDiff(SAMPLE_DIFF)
-    const unclaimed = unclaimedDiffFiles(parsed, [
-      { id: 's1', title: 'Only A', description: '', files: ['src/a.ts'], comments: [] },
+    const found = findReviewGuideArtifacts(artifacts)
+    expect(found.map((f) => f.artifact.name)).toEqual([
+      'review-latest.json',
+      'review-old.json',
+      'notes.md'
     ])
-    expect(unclaimed.map((u) => u.file)).toEqual(['src/b.ts'])
   })
 })

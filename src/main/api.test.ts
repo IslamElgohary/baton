@@ -159,60 +159,41 @@ test('moveTask resets failure_bounces when moving to a different column, preserv
   expect(db.getTask(id1).failure_bounces).toBe(0)
 })
 
-test('openPrSession reuses the card on second call without spawning a second seed, and passes harness/model', async () => {
-  const db = createDb(':memory:')
-  const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'fake')
-  const colId = db.getBoard(boardId).columns[0].id
-  const startAdhocCalls: Array<{ taskId: number; opts: { harness: string; model: string; permission: string; prompt: string } }> = []
-  let createdTaskId: number | null = null
-
-  const api = createApi({
-    db,
-    harnesses: [fake],
-    runner: {
-      onEnter: () => {},
-      retry: () => {},
-      answer: () => {},
-      stop: () => {},
-      forget: () => {},
-      pump: () => {},
-      startAdhoc: (taskId: number, opts: { harness: string; model: string; permission: string; prompt: string }) => {
-        startAdhocCalls.push({ taskId, opts })
-      }
-    } as never,
-    breakdowns: {} as never,
-    finisher: {} as never,
-    prs: {
-      list: async () => [],
-      getPrContext: async (bId: number, num: number) => {
-        if (createdTaskId !== null) {
-          return { task: db.getTask(createdTaskId), reused: true }
-        }
-        createdTaskId = db.createTask(bId, colId, `PR #${num}`, 'Seed prompt')
-        db.setTaskState(createdTaskId, { pr_number: num, worktree_path: '/tmp/wt/pr-7' })
-        return { task: db.getTask(createdTaskId), seedPrompt: 'Seed prompt', reused: false }
-      }
-    } as never,
-    git: {} as never,
-    exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
-    pickDirectory: async () => null, openPath: async () => {},
-    openTerminal: async () => {},
-    openExternal: async () => {}
-  })
-
-  const first = await api.openPrSession(boardId, 7, 'fake', 'custom-model')
-  expect(first.reused).toBe(false)
-  expect(first.task.harness).toBe('fake')
-  expect(first.task.model).toBe('custom-model')
-  expect(startAdhocCalls).toEqual([
-    {
-      taskId: first.task.id,
-      opts: { harness: 'fake', model: 'custom-model', permission: 'full', prompt: 'Seed prompt' }
-    }
-  ])
-
   const second = await api.openPrSession(boardId, 7, 'fake', 'other-model')
   expect(second.reused).toBe(true)
   expect(second.task.id).toBe(first.task.id)
   expect(startAdhocCalls).toHaveLength(1)
+})
+
+test('getChanges forwards ignoreWhitespace and expanded maxChars to git diff helpers', async () => {
+  const calls: { fn: string; args: unknown[] }[] = []
+  const db = createDb(':memory:')
+  const boardId = db.createBoard('b', '/repo', 'main', 'fake')
+  const col = db.getBoard(boardId).columns[1]
+  const tBranch = db.createTask(boardId, col.id, 'branch-task')
+  db.setTaskState(tBranch, { branch: 'baton/1-branch' })
+  const tMerged = db.createTask(boardId, col.id, 'merged-task')
+  db.setTaskState(tMerged, { branch: 'baton/2-merged', merge_base: 'abc123' })
+
+  const api = createApi({
+    db, harnesses: [fake],
+    runner: { pump: () => {}, onEnter: () => {} } as never,
+    breakdowns: {} as never, finisher: {} as never, prs: {} as never,
+    git: {
+      diffBranch: async (...args: unknown[]) => { calls.push({ fn: 'diffBranch', args }); return 'branch-diff' },
+      diffRange: async (...args: unknown[]) => { calls.push({ fn: 'diffRange', args }); return 'range-diff' }
+    } as never,
+    exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
+    pickDirectory: async () => null, openPath: async () => {}, openExternal: async () => {}, openTerminal: async () => {}
+  })
+
+  expect(await api.getChanges(tBranch)).toBe('branch-diff')
+  expect(await api.getChanges(tBranch, true)).toBe('branch-diff')
+  expect(await api.getChanges(tMerged, true)).toBe('range-diff')
+
+  expect(calls).toEqual([
+    { fn: 'diffBranch', args: ['/repo', 'main', 'baton/1-branch', { ignoreWhitespace: false, maxChars: 1_000_000 }] },
+    { fn: 'diffBranch', args: ['/repo', 'main', 'baton/1-branch', { ignoreWhitespace: true, maxChars: 1_000_000 }] },
+    { fn: 'diffRange', args: ['/repo', 'abc123', 'baton/2-merged', { ignoreWhitespace: true, maxChars: 1_000_000 }] }
+  ])
 })

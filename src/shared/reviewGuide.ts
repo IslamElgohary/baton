@@ -1,263 +1,244 @@
-import type { ReviewComment, ReviewGuide, ReviewGuideHunkRef, ReviewGuideStep } from './types'
+import type { Artifact } from './types'
 
-export interface ParsedDiffHunk {
-  header: string
-  oldStart: number
-  oldCount: number
-  newStart: number
-  newCount: number
-  lines: string[]
-  raw: string
-}
+export type CommentSeverity = 'info' | 'warning' | 'error'
 
-export interface ParsedDiffFile {
+export interface ReviewGuideHunkRef {
   file: string
-  oldPath: string
-  newPath: string
-  headerLines: string[]
-  hunks: ParsedDiffHunk[]
-  raw: string
+  startLine: number
+  endLine: number
 }
 
-/**
- * Parse a `review-guide.json` artifact string (raw JSON or fenced ```json block).
- * Returns null if the input cannot be parsed into a valid ReviewGuide.
- */
-export function parseReviewGuide(raw: string): ReviewGuide | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
+export interface ReviewGuideComment {
+  id: string
+  author?: string
+  file: string
+  line: number
+  endLine?: number
+  severity: CommentSeverity
+  body: string
+}
 
-  const fenced = trimmed.match(/```(?:json)?\s*\n([\s\S]*?)```/)
-  const jsonText = fenced ? fenced[1].trim() : trimmed
+export interface ReviewGuideStep {
+  id: string
+  title: string
+  description: string
+  files: string[]
+  hunks: ReviewGuideHunkRef[]
+  comments: ReviewGuideComment[]
+}
 
-  let parsed: unknown
+export interface ReviewGuide {
+  summary: string
+  steps: ReviewGuideStep[]
+}
+
+export interface ReviewGuideArtifact {
+  artifact: Artifact
+  guide: ReviewGuide
+}
+
+/** Normalize a repo-relative path by converting backslashes and stripping leading `./` or `/`. */
+export function normalizeGuidePath(path: string): string {
+  return path.trim().replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '')
+}
+
+/** Map raw severity strings (`error`/`critical`, `warning`/`warn`, else `info`). */
+export function normalizeSeverity(raw: unknown): CommentSeverity {
+  if (typeof raw !== 'string') return 'info'
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'error' || lower === 'critical') return 'error'
+  if (lower === 'warning' || lower === 'warn') return 'warning'
+  return 'info'
+}
+
+function toLineNumber(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null
+  const n = Math.trunc(v)
+  return n >= 1 ? n : null
+}
+
+function parseJsonOrFenced(text: string): unknown {
   try {
-    parsed = JSON.parse(jsonText)
+    return JSON.parse(text)
   } catch {
-    return null
+    const fenced = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].at(-1)?.[1]
+    if (!fenced) return null
+    try {
+      return JSON.parse(fenced)
+    } catch {
+      return null
+    }
   }
+}
 
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const obj = parsed as Record<string, unknown>
-  if (!Array.isArray(obj.steps)) return null
-
-  const steps: ReviewGuideStep[] = []
-  for (let i = 0; i < obj.steps.length; i++) {
-    const rawStep = obj.steps[i]
-    if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) continue
-    const s = rawStep as Record<string, unknown>
-    const title = typeof s.title === 'string' ? s.title.trim() : ''
-    const description = typeof s.description === 'string' ? s.description.trim() : ''
-    if (!title && !description) continue
-
-    const id = typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `step-${i + 1}`
-    const files = Array.isArray(s.files)
-      ? s.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map((f) => normalizeDiffPath(f))
-      : []
-
-    const hunks: ReviewGuideHunkRef[] | undefined = Array.isArray(s.hunks)
-      ? s.hunks
-          .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === 'object' && !Array.isArray(h)))
-          .filter((h) => typeof h.file === 'string' && h.file.trim().length > 0)
-          .map((h) => ({
-            file: normalizeDiffPath(h.file as string),
-            startLine: typeof h.startLine === 'number' ? h.startLine : undefined,
-            endLine: typeof h.endLine === 'number' ? h.endLine : undefined,
-          }))
-      : undefined
-
-    const comments: ReviewComment[] = Array.isArray(s.comments)
-      ? s.comments
-          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object' && !Array.isArray(c)))
-          .filter((c) => typeof c.body === 'string' && c.body.trim().length > 0)
-          .map((c, ci) => ({
-            id: typeof c.id === 'string' && c.id.trim() ? c.id.trim() : `${id}-comment-${ci + 1}`,
-            author: c.author === 'user' ? 'user' : 'agent',
-            file: typeof c.file === 'string' && c.file.trim() ? normalizeDiffPath(c.file) : undefined,
-            line: typeof c.line === 'number' ? c.line : undefined,
-            severity: c.severity === 'issue' || c.severity === 'warning' || c.severity === 'info' ? c.severity : 'info',
-            body: (c.body as string).trim(),
-            createdAt: typeof c.createdAt === 'string' ? c.createdAt : undefined,
-            stepId: id,
-          }))
-      : []
-
-    steps.push({
-      id,
-      title: title || `Step ${i + 1}`,
-      description,
-      files,
-      ...(hunks && hunks.length > 0 ? { hunks } : {}),
-      comments,
-    })
+function parseHunkRef(raw: unknown): ReviewGuideHunkRef | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const file = typeof r.file === 'string' ? normalizeGuidePath(r.file) : ''
+  if (!file) return null
+  const startRaw = toLineNumber(r.startLine ?? r.start_line ?? r.line)
+  if (startRaw === null) return null
+  const endRaw = toLineNumber(r.endLine ?? r.end_line) ?? startRaw
+  return {
+    file,
+    startLine: Math.min(startRaw, endRaw),
+    endLine: Math.max(startRaw, endRaw)
   }
+}
 
-  if (steps.length === 0) return null
+function parseComment(raw: unknown, fallbackId: string, fallbackFile?: string): ReviewGuideComment | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const rawFile = typeof r.file === 'string' ? normalizeGuidePath(r.file) : ''
+  const file = rawFile || fallbackFile || ''
+  if (!file) return null
+
+  const rawBody = typeof r.body === 'string' ? r.body : typeof r.message === 'string' ? r.message : ''
+  const body = rawBody.trim()
+  if (!body) return null
+
+  const line = toLineNumber(r.line ?? r.startLine ?? r.start_line)
+  if (line === null) return null
+  const endRaw = toLineNumber(r.endLine ?? r.end_line)
+  const endLine = endRaw !== null ? Math.max(line, endRaw) : undefined
+
+  const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : fallbackId
+  const author = typeof r.author === 'string' && r.author.trim() ? r.author.trim() : undefined
 
   return {
-    summary: typeof obj.summary === 'string' && obj.summary.trim() ? obj.summary.trim() : undefined,
-    steps,
+    id,
+    ...(author ? { author } : {}),
+    file,
+    line,
+    ...(endLine !== undefined && endLine > line ? { endLine } : {}),
+    severity: normalizeSeverity(r.severity),
+    body
   }
-}
-
-function normalizeDiffPath(p: string): string {
-  return p.trim().replace(/^[ab]\//, '')
-}
-
-const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
-
-/**
- * Split a git unified diff into per-file entries with headers and `@@ ... @@` hunks.
- */
-export function parseUnifiedDiff(diff: string): ParsedDiffFile[] {
-  if (!diff || !diff.trim()) return []
-
-  const lines = diff.split('\n')
-  const files: ParsedDiffFile[] = []
-  let currentLines: string[] = []
-
-  const flushFile = () => {
-    if (currentLines.length === 0) return
-    const raw = currentLines.join('\n')
-    const firstLine = currentLines[0]
-    let oldPath = ''
-    let newPath = ''
-
-    const gitMatch = firstLine.match(/^diff --git a\/(.+?) b\/(.+)$/)
-    if (gitMatch) {
-      oldPath = gitMatch[1]
-      newPath = gitMatch[2]
-    }
-
-    const headerLines: string[] = []
-    const hunks: ParsedDiffHunk[] = []
-    let inHunk = false
-    let hunkHeader = ''
-    let oldStart = 0
-    let oldCount = 0
-    let newStart = 0
-    let newCount = 0
-    let hunkLines: string[] = []
-
-    const flushHunk = () => {
-      if (!inHunk) return
-      hunks.push({
-        header: hunkHeader,
-        oldStart,
-        oldCount,
-        newStart,
-        newCount,
-        lines: hunkLines,
-        raw: [hunkHeader, ...hunkLines].join('\n'),
-      })
-      inHunk = false
-      hunkLines = []
-    }
-
-    for (const line of currentLines) {
-      if (!inHunk) {
-        if (line.startsWith('--- a/')) oldPath = line.slice(6)
-        else if (line.startsWith('--- /dev/null')) oldPath = '/dev/null'
-        else if (line.startsWith('+++ b/')) newPath = line.slice(6)
-        else if (line.startsWith('+++ /dev/null')) newPath = '/dev/null'
-      }
-
-      const hm = line.match(HUNK_HEADER_RE)
-      if (hm) {
-        flushHunk()
-        inHunk = true
-        hunkHeader = line
-        oldStart = Number(hm[1])
-        oldCount = hm[2] !== undefined ? Number(hm[2]) : 1
-        newStart = Number(hm[3])
-        newCount = hm[4] !== undefined ? Number(hm[4]) : 1
-        continue
-      }
-
-      if (inHunk) hunkLines.push(line)
-      else headerLines.push(line)
-    }
-    flushHunk()
-
-    const file = newPath && newPath !== '/dev/null' ? newPath : oldPath
-    files.push({ file, oldPath, newPath, headerLines, hunks, raw })
-    currentLines = []
-  }
-
-  for (const line of lines) {
-    if (line.startsWith('diff --git ') && currentLines.length > 0) {
-      flushFile()
-    }
-    currentLines.push(line)
-  }
-  flushFile()
-
-  return files
-}
-
-function hunkOverlapsRange(hunk: ParsedDiffHunk, startLine?: number, endLine?: number): boolean {
-  if (startLine === undefined && endLine === undefined) return true
-  const rangeStart = startLine ?? 1
-  const rangeEnd = endLine ?? Number.MAX_SAFE_INTEGER
-
-  const hunkNewEnd = hunk.newCount > 0 ? hunk.newStart + hunk.newCount - 1 : hunk.newStart
-  if (hunk.newCount > 0 && hunk.newStart <= rangeEnd && hunkNewEnd >= rangeStart) {
-    return true
-  }
-
-  const hunkOldEnd = hunk.oldCount > 0 ? hunk.oldStart + hunk.oldCount - 1 : hunk.oldStart
-  if (hunk.newCount === 0 && hunk.oldStart <= rangeEnd && hunkOldEnd >= rangeStart) {
-    return true
-  }
-
-  return false
 }
 
 /**
- * Extract only the file diffs / hunks referenced by `step.files` and `step.hunks`.
+ * Parse, validate, and normalize a review guide JSON artifact (or markdown fenced JSON block).
+ * Returns `null` for non-guide payloads such as `tasks.json` arrays or unrelated JSON.
  */
-export function sliceDiffForStep(
-  parsedDiff: ParsedDiffFile[],
-  step: Pick<ReviewGuideStep, 'files' | 'hunks'>,
-): string {
-  const fileSet = new Set(step.files.map(normalizeDiffPath))
-  const hunksByFile = new Map<string, ReviewGuideHunkRef[]>()
-  for (const h of step.hunks ?? []) {
-    const f = normalizeDiffPath(h.file)
-    fileSet.add(f)
-    const list = hunksByFile.get(f) ?? []
-    list.push(h)
-    hunksByFile.set(f, list)
-  }
+export function parseReviewGuide(text: string): ReviewGuide | null {
+  const data = parseJsonOrFenced(text)
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const root = data as Record<string, unknown>
+  if (!Array.isArray(root.steps)) return null
 
-  const chunks: string[] = []
-  for (const entry of parsedDiff) {
-    if (!fileSet.has(entry.file)) continue
-    const refs = hunksByFile.get(entry.file)
-    if (!refs || refs.length === 0 || entry.hunks.length === 0) {
-      chunks.push(entry.raw)
+  const summary = typeof root.summary === 'string' ? root.summary.trim() : ''
+  const seenStepIds = new Set<string>()
+  const seenCommentIds = new Set<string>()
+  const steps: ReviewGuideStep[] = []
+
+  for (let i = 0; i < root.steps.length; i++) {
+    const item = root.steps[i]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const s = item as Record<string, unknown>
+
+    const rawTitle = typeof s.title === 'string' ? s.title.trim() : ''
+    const description = typeof s.description === 'string' ? s.description.trim() : ''
+
+    const explicitFiles: string[] = []
+    if (Array.isArray(s.files)) {
+      for (const f of s.files) {
+        if (typeof f === 'string') {
+          const norm = normalizeGuidePath(f)
+          if (norm && !explicitFiles.includes(norm)) explicitFiles.push(norm)
+        }
+      }
+    }
+
+    const hunks: ReviewGuideHunkRef[] = Array.isArray(s.hunks)
+      ? s.hunks.map(parseHunkRef).filter((h): h is ReviewGuideHunkRef => h !== null)
+      : []
+
+    let baseStepId = typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `step-${steps.length + 1}`
+    if (seenStepIds.has(baseStepId)) {
+      let suffix = 2
+      while (seenStepIds.has(`${baseStepId}-${suffix}`)) suffix++
+      baseStepId = `${baseStepId}-${suffix}`
+    }
+
+    const singleFileFallback = explicitFiles.length === 1 ? explicitFiles[0] : undefined
+    const comments: ReviewGuideComment[] = []
+    if (Array.isArray(s.comments)) {
+      for (let j = 0; j < s.comments.length; j++) {
+        const parsed = parseComment(s.comments[j], `${baseStepId}-comment-${j + 1}`, singleFileFallback)
+        if (!parsed) continue
+        let cid = parsed.id
+        if (seenCommentIds.has(cid)) {
+          let suffix = 2
+          while (seenCommentIds.has(`${cid}-${suffix}`)) suffix++
+          cid = `${cid}-${suffix}`
+        }
+        seenCommentIds.add(cid)
+        comments.push({ ...parsed, id: cid })
+      }
+    }
+
+    // Ignore completely empty step objects that carry no guide fields at all
+    if (!rawTitle && !description && explicitFiles.length === 0 && hunks.length === 0 && comments.length === 0) {
       continue
     }
 
-    const matchingHunks = entry.hunks.filter((hunk) =>
-      refs.some((ref) => hunkOverlapsRange(hunk, ref.startLine, ref.endLine)),
-    )
-    if (matchingHunks.length === 0) continue
+    seenStepIds.add(baseStepId)
 
-    chunks.push([...entry.headerLines, ...matchingHunks.map((h) => h.raw)].join('\n'))
+    // Preserve explicit file ordering while ensuring files referenced in hunks/comments are included
+    const files = [...explicitFiles]
+    for (const h of hunks) {
+      if (!files.includes(h.file)) files.push(h.file)
+    }
+    for (const c of comments) {
+      if (!files.includes(c.file)) files.push(c.file)
+    }
+
+    steps.push({
+      id: baseStepId,
+      title: rawTitle || `Step ${steps.length + 1}`,
+      description,
+      files,
+      hunks,
+      comments
+    })
   }
 
-  return chunks.join('\n')
+  if (steps.length === 0 && !summary) return null
+  return { summary, steps }
 }
 
-/**
- * Return any changed files in `parsedDiff` that are not covered by any step.
- */
-export function unclaimedDiffFiles(parsedDiff: ParsedDiffFile[], steps: ReviewGuideStep[]): ParsedDiffFile[] {
-  const claimed = new Set<string>()
-  for (const step of steps) {
-    for (const f of step.files) claimed.add(normalizeDiffPath(f))
-    for (const h of step.hunks ?? []) claimed.add(normalizeDiffPath(h.file))
+/** Find all review guide artifacts, preferring `.json` artifacts and sorting newest `updated_at` first. */
+export function findReviewGuideArtifacts(artifacts: readonly Artifact[]): ReviewGuideArtifact[] {
+  const matches: ReviewGuideArtifact[] = []
+  for (const artifact of artifacts) {
+    if (/\.html?$/i.test(artifact.name)) continue
+    const guide = parseReviewGuide(artifact.content)
+    if (guide) matches.push({ artifact, guide })
   }
-  return parsedDiff.filter((entry) => !claimed.has(entry.file))
+  const isJson = (name: string) => /\.json$/i.test(name)
+  matches.sort((a, b) => {
+    const aJson = isJson(a.artifact.name)
+    const bJson = isJson(b.artifact.name)
+    if (aJson !== bJson) return aJson ? -1 : 1
+    return b.artifact.updated_at.localeCompare(a.artifact.updated_at) || b.artifact.id - a.artifact.id
+  })
+  return matches
+}
+
+/** Aggregate comment counts across a review guide or single step. */
+export function countComments(comments: readonly ReviewGuideComment[]): {
+  total: number
+  errors: number
+  warnings: number
+  infos: number
+} {
+  let errors = 0
+  let warnings = 0
+  let infos = 0
+  for (const c of comments) {
+    if (c.severity === 'error') errors++
+    else if (c.severity === 'warning') warnings++
+    else infos++
+  }
+  return { total: comments.length, errors, warnings, infos }
 }
