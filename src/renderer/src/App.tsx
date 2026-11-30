@@ -159,7 +159,7 @@ export function App() {
         {view === 'settings' ? (
           <Settings harnesses={harnesses} reload={loadHarnesses} act={act} />
         ) : view === 'prs' && data ? (
-          <PrsView board={data.board} harnesses={harnesses} onOpenTask={(id) => { setOpenTaskId(id); setView('board') }} />
+          <PrsView board={data.board} tasks={data.tasks} harnesses={harnesses} onOpenTask={(id) => { setOpenTaskId(id); setView('board') }} />
         ) : data ? (
           <Board data={data} setData={setData} harnesses={harnesses} act={act} epicFilter={epicFilter} enabledStatuses={epicStatuses} initialOpenTask={openTaskId} onInitialOpenTaskHandled={() => setOpenTaskId(null)} />
         ) : (

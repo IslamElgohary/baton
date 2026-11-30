@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Board, HarnessInfo, PrCheckStatus, PrReviewDecision, PrState, PrSummary } from '../../shared/types'
+import type { Board, HarnessInfo, PrCheckStatus, PrReviewDecision, PrState, PrSummary, Task } from '../../shared/types'
 import { call } from './api'
 import { HarnessModelPicker } from './TaskDialog'
 
@@ -100,10 +100,12 @@ export function formatPrState(state: PrState): { label: string; className: strin
 
 export function PrsView({
   board,
+  tasks = [],
   harnesses = [],
   onOpenTask
 }: {
   board: Board
+  tasks?: Task[]
   harnesses?: HarnessInfo[]
   onOpenTask?: (taskId: number) => void
 }) {
@@ -235,17 +237,33 @@ export function PrsView({
                         {reviewBadge.label}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      className="btn-primary text-xs"
-                      onClick={() => {
-                        setRowError(null)
-                        setPickerPr(pickerPr === pr.number ? null : pr.number)
-                      }}
-                      disabled={openingPr === pr.number}
-                    >
-                      Open session
-                    </button>
+                    {(() => {
+                      const existingTask = tasks.find((t) => t.pr_number === pr.number)
+                      return (
+                        <>
+                          {existingTask && (
+                            <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[11px] font-medium text-purple-800 dark:bg-purple-950/60 dark:text-purple-200">
+                              PR session exists
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-primary text-xs"
+                            onClick={() => {
+                              setRowError(null)
+                              if (existingTask) {
+                                onOpenTask?.(existingTask.id)
+                                return
+                              }
+                              setPickerPr(pickerPr === pr.number ? null : pr.number)
+                            }}
+                            disabled={openingPr === pr.number}
+                          >
+                            Open session
+                          </button>
+                        </>
+                      )
+                    })()}
                     <button
                       type="button"
                       className="btn text-xs"

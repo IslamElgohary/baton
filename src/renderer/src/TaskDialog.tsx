@@ -68,6 +68,12 @@ export function TaskDialog({ task, board, tasks, columns, epics, harnesses = [],
       </>}>
       <div className="flex flex-col gap-4">
         {question && <AnswerBox question={question} onSend={(text) => act(call('answerQuestion', task.id, text).then(() => true))} />}
+        {task.pr_number != null && !question && (
+          <FollowUpBox
+            busy={busy}
+            onSend={(text) => act(call('followUpTask', task.id, text).then(() => true))}
+          />
+        )}
         <label>
           <span className="label">Title</span>
           <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -78,6 +84,21 @@ export function TaskDialog({ task, board, tasks, columns, epics, harnesses = [],
         </label>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500">
           <span>Column: <b>{column?.name}</b></span>
+          {task.pr_number != null && (
+            <span>
+              PR:{' '}
+              {task.pr_url ? (
+                <button
+                  className="font-medium text-purple-700 underline dark:text-purple-300"
+                  onClick={() => act(call('openPr', task.id))}
+                >
+                  #{task.pr_number}
+                </button>
+              ) : (
+                <b>#{task.pr_number}</b>
+              )}
+            </span>
+          )}
           {task.branch && <span>Branch: <code>{task.branch}</code></span>}
           {task.worktree_path && (
             <>
@@ -263,6 +284,45 @@ function Blockers({ task, tasks, act }: { task: Task; tasks: Task[]; act: Act })
             {candidates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
           </select>
         )}
+      </div>
+    </div>
+  )
+}
+
+export function FollowUpBox({ busy, onSend }: { busy: boolean; onSend: (text: string) => Promise<boolean | undefined> }) {
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const submit = async () => {
+    const trimmed = text.trim()
+    if (!trimmed || sending) return
+    setSending(true)
+    const ok = await onSend(trimmed)
+    setSending(false)
+    if (ok) setText('')
+  }
+  return (
+    <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900 dark:bg-sky-950/30">
+      <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-sky-900 dark:text-sky-200">
+        <span>Follow-up message</span>
+        {busy && <span className="text-[11px] font-normal text-sky-700 dark:text-sky-300">Interrupts current turn and resumes</span>}
+      </div>
+      <div className="flex gap-2">
+        <textarea
+          className="input flex-1 resize-y text-xs"
+          rows={2}
+          placeholder="Ask a follow-up, request draft comments, or refine the review… (⌘/Ctrl+Enter to send)"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault()
+              void submit()
+            }
+          }}
+        />
+        <button className="btn-primary self-end" disabled={!text.trim() || sending} onClick={() => void submit()}>
+          {sending ? 'Sending…' : 'Send'}
+        </button>
       </div>
     </div>
   )
