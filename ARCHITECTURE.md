@@ -11,6 +11,7 @@ src/main/db.ts                      createDb(path): schema, versioned upgrades, 
 src/main/session.ts                 startSession(): drives one agent CLI session (turns, protocol, artifacts, kill)
 src/main/runner.ts                  createRunner(deps): queue, per-task sessions, routing, dependencies, auto-start
 src/main/breakdown.ts               createBreakdowns(deps): epic brainstorm + draft task breakdown via read-only sessions
+src/main/epic-watch.ts              createEpicWatcher(deps): epic lifecycle transitions → attention + notifications
 src/main/finish.ts                  createFinisher(deps): merge, PR, publish, or notify; stacked PRs, worktree cleanup
 src/main/git.ts                     createGit(exec): worktrees, merges, diffs, pushes
 src/main/proc.ts                    exec without a shell, login-shell PATH, which
@@ -34,7 +35,7 @@ SQLite in the app's data folder. `db.ts` creates the base schema and then applie
 | `columns` | position, done flag, finish-on-enter flag, trigger (JSON: harness, model, permission, prompt, on-success / on-failure column) |
 | `tasks` | column, position, epic, branch, worktree, status, finish state, auto-start flag, archived timestamp, unread attention kind, optional harness/model overriding the column trigger's |
 | `task_deps` | blocked-by edges (no cycles; checked on write) |
-| `epics` | title, description, color, pending breakdown draft |
+| `epics` | title, description, color, pending breakdown draft, unread attention kind |
 | `runs` | one agent session: column, harness, model, harness session id, result, pending question |
 | `run_events` | the session transcript, one normalized event per row |
 | `artifacts` | documents agents saved, one per task and name |
@@ -70,6 +71,10 @@ Each session runs in its own process group. Stop, card moves and idle timeouts s
    - Dependents flagged *auto-start* (they were given blockers) move from a column without a trigger to the next ⚡ column.
 5. **After a restart,** interrupted sessions are marked failed. Queued tasks (including answers not yet sent) start again, and sessions paused on a question stay paused.
 
+## Verify cards
+
+Approving a breakdown can add a **Verify: <epic>** card (`api.addVerifyTask`, also a button on the epic), blocked by every task in the epic. It waits in a ⚡ column named Verify or Ad-hoc (else the first column, from where auto-start moves it on) and runs once the whole epic is done, in a worktree with all of the epic's branches merged. Its description asks the agent to build, test, fix, ask the user for a manual check, and list the PRs in merge order. Breakdown tasks themselves go to the first column *without* a trigger.
+
 ## Finishing
 
 `finish.ts` runs when a card enters a column with *finish on enter*, or from the card dialog.
@@ -83,7 +88,7 @@ In `merge`, `pr`, and `publish` modes:
    - `merge`: a `--no-ff` merge into the base branch in the user's main checkout, refused unless clean and on the base branch.
    - `pr`: push the branch, then reuse an open PR or run `gh pr create`. Epic tasks with unmerged blockers get **stacked PRs**: the PR targets the branch that holds the blockers' work, until that work reaches base.
    - `publish`: push the branch to `origin` without opening a pull request.
-   - In `pr` and `publish` modes, a branch with no commits beyond base (the agent changed nothing, or worked on another branch) is only recorded as finished: nothing is pushed and no PR is opened.
+   - In `pr` and `publish` modes, a branch with no work of its own beyond base and its blockers' branches (the agent changed nothing, worked on another branch, or only holds its blockers' clean merges) is only recorded as finished: nothing is pushed and no PR is opened. A merge that resolved conflicts counts as its own work.
 3. **Remove** the worktree, keeping the branch (unless a new session grabbed it meanwhile).
 
 Finishes are serialized per repository.

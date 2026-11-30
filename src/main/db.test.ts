@@ -203,9 +203,9 @@ test('upgrade moves session events from the old text blob into run_events', () =
 test('settings saved before notification switches existed get them all on', () => {
   const db = createDb(':memory:')
   db.saveSettings({ maxConcurrency: 2, idleTimeoutMin: 5, maxTurns: 4, binPaths: {} })
-  expect(db.getSettings().notifications).toEqual({ question: true, done: true, failed: true, finished: true })
+  expect(db.getSettings().notifications).toEqual({ question: true, done: true, failed: true, finished: true, epic: true })
   db.saveSettings({ notifications: { done: false } as never })
-  expect(db.getSettings().notifications).toEqual({ question: true, done: false, failed: true, finished: true })
+  expect(db.getSettings().notifications).toEqual({ question: true, done: false, failed: true, finished: true, epic: true })
 })
 
 test('archiveDone hides a done column\'s cards from its ordering; they still resolve dependents; moving restores', () => {
@@ -233,7 +233,7 @@ test('archiveDone hides a done column\'s cards from its ordering; they still res
   expect([get(b).archived_at, get(b).position]).toEqual([null, 1])
 })
 
-test('listBoards counts the cards wanting attention (not archived ones); archiving clears the mark', () => {
+test('listBoards counts the cards and epics wanting attention (not archived cards); archiving clears the mark', () => {
   const db = createDb(':memory:')
   const board = db.createBoard('b', '/r', 'main', 'h')
   const cols = db.getBoard(board).columns
@@ -241,12 +241,19 @@ test('listBoards counts the cards wanting attention (not archived ones); archivi
   const ask = db.createTask(board, cols[0].id, 'ask')
   const fin = db.createTask(board, done.id, 'fin')
   db.createTask(board, cols[0].id, 'quiet')
+  const epicAsk = db.createEpic(board, 'epic-ask', '', '#000000')
+  const epicDone = db.createEpic(board, 'epic-done', '', '#000000')
+  expect(db.getEpic(epicAsk)?.attention).toBeNull()
   db.setTaskState(ask, { attention: 'question' })
   db.setTaskState(fin, { attention: 'done' })
-  expect(db.listBoards()[0]).toMatchObject({ attention: 2, questions: 1 })
+  db.setEpicState(epicAsk, { attention: 'question' })
+  db.setEpicState(epicDone, { attention: 'done' })
+  expect(db.listBoards()[0]).toMatchObject({ attention: 4, questions: 2 })
   db.archiveDone(done.id)
-  expect(db.listBoards()[0]).toMatchObject({ attention: 1, questions: 1 })
+  expect(db.listBoards()[0]).toMatchObject({ attention: 3, questions: 2 })
   expect(db.getTask(fin).attention).toBeNull()
+  db.setEpicState(epicAsk, { attention: null })
+  expect(db.listBoards()[0]).toMatchObject({ attention: 2, questions: 1 })
 })
 
 test('all four finish modes persist on createBoard and setFinishMode', () => {
@@ -352,4 +359,13 @@ test('a task stores its own harness/model; null means use the column', () => {
   expect(db.getTask(id)).toMatchObject({ harness: 'claude', model: 'opus' })
   db.updateTask(id, { harness: null, model: null })
   expect(db.getTask(id)).toMatchObject({ harness: null, model: null })
+})
+
+test('createTasksFromDraft skips leading ⚡ columns (e.g. an Ad-hoc column first): tasks must not start on approval', () => {
+  const { db, id, cols } = setup()
+  const [backlog, plan] = cols
+  db.updateColumn(backlog.id, { trigger: plan.trigger })
+  db.updateColumn(plan.id, { trigger: null })
+  const [t] = db.createTasksFromDraft(db.createEpic(id, 'E', '', '#000'), [{ title: 'one', description: '', blockedBy: [] }])
+  expect(db.getTask(t).column_id).toBe(plan.id)
 })

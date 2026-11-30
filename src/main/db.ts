@@ -82,11 +82,13 @@ const STEPS: Step[] = [
   ({ addColumn }) => { addColumn('tasks', 'failure_bounces', 'INTEGER NOT NULL DEFAULT 0') },
   // 8: per-card harness/model, overriding the column trigger's (NULL = use the column's)
   ({ addColumn }) => { addColumn('tasks', 'harness', 'TEXT'); addColumn('tasks', 'model', 'TEXT') },
-  // 9: PR number linking a card created from a pull request
+  // 9: epics with something the user hasn't seen yet (a question, a state change, or a finished/failed session)
+  ({ addColumn }) => { addColumn('epics', 'attention', 'TEXT') },
+  // 10: PR number linking a card created from a pull request
   ({ addColumn }) => { addColumn('tasks', 'pr_number', 'INTEGER') },
-  // 10: proposed PR comments awaiting review/approval
+  // 11: proposed PR comments awaiting review/approval
   ({ addColumn }) => { addColumn('tasks', 'pr_comment_drafts_json', 'TEXT') },
-  // 11: persisted user comments on review guide steps
+  // 12: persisted user comments on review guide steps
   ({ exec }) => {
     exec(`CREATE TABLE IF NOT EXISTS review_comments (
       id TEXT PRIMARY KEY,
@@ -125,7 +127,7 @@ const TASKS = `SELECT t.*, (SELECT count(*) FROM artifacts a WHERE a.task_id = t
 
 const DEFAULT_SETTINGS: Settings = {
   maxConcurrency: 3, idleTimeoutMin: 10, maxTurns: 8, maxFailureBounces: 3, binPaths: {},
-  notifications: { question: true, done: true, failed: true, finished: true }
+  notifications: { question: true, done: true, failed: true, finished: true, epic: true }
 }
 
 /** Default columns for a new board. Triggers use `harness` (the first registered one). Each ⚡ column sends successes to the next
@@ -198,7 +200,11 @@ export function createDb(file: string) {
     resolved: !!r.resolved,
     pr_comment_drafts: pr_comment_drafts_json ? JSON.parse(pr_comment_drafts_json as string) : null
   }) as Task
-  const toEpic = ({ draft_json, ...e }: Row): Epic => ({ ...e, draft: draft_json ? JSON.parse(draft_json as string) : null }) as Epic
+  const toEpic = ({ draft_json, ...e }: Row): Epic => ({
+    ...e,
+    attention: (e.attention as Attention | null) ?? null,
+    draft: draft_json ? JSON.parse(draft_json as string) : null
+  }) as Epic
   const blockersOf = (taskId: number) =>
     all<{ blocked_by_id: number }>('SELECT blocked_by_id FROM task_deps WHERE task_id = ?', taskId).map((r) => r.blocked_by_id)
   const toColumn = ({ trigger_json, ...c }: Row): Column =>
@@ -233,8 +239,10 @@ export function createDb(file: string) {
 
     // boards
     listBoards: () => all<BoardSummary>(`SELECT b.*,
-      (SELECT count(*) FROM tasks t WHERE t.board_id = b.id AND t.attention IS NOT NULL AND t.archived_at IS NULL) AS attention,
-      (SELECT count(*) FROM tasks t WHERE t.board_id = b.id AND t.attention = 'question' AND t.archived_at IS NULL) AS questions
+      (SELECT count(*) FROM tasks t WHERE t.board_id = b.id AND t.attention IS NOT NULL AND t.archived_at IS NULL) +
+      (SELECT count(*) FROM epics e WHERE e.board_id = b.id AND e.attention IS NOT NULL) AS attention,
+      (SELECT count(*) FROM tasks t WHERE t.board_id = b.id AND t.attention = 'question' AND t.archived_at IS NULL) +
+      (SELECT count(*) FROM epics e WHERE e.board_id = b.id AND e.attention = 'question') AS questions
       FROM boards b ORDER BY b.id`),
     getBoard(id: number): BoardData {
       const board = get<Board>('SELECT * FROM boards WHERE id = ?', id)
@@ -387,6 +395,9 @@ export function createDb(file: string) {
     }),
     setEpicDraft: (id: number, draft: DraftTask[] | null) =>
       void run('UPDATE epics SET draft_json = ? WHERE id = ?', draft ? JSON.stringify(draft) : null, id),
+    setEpicState(id: number, patch: { attention?: Attention | null }) {
+      if (patch.attention !== undefined) run('UPDATE epics SET attention = ? WHERE id = ?', patch.attention, id)
+    },
     /** Approve a breakdown: create its tasks (first column, in order) with their dependencies. Returns the new ids. */
     createTasksFromDraft(epicId: number, draft: DraftTask[]): number[] {
       /** Draft index `b` is a valid blocker of task `i`: an earlier task in the draft. */
@@ -394,7 +405,9 @@ export function createDb(file: string) {
       return tx(() => {
         const epic = get<{ board_id: number }>('SELECT board_id FROM epics WHERE id = ?', epicId)
         if (!epic) throw new Error(`Epic ${epicId} not found`)
-        const first = columnIds(epic.board_id)[0]
+        // The first column without a trigger (Backlog): a leading ⚡ column (Ad-hoc) would start them all at once.
+        const first = get<{ id: number }>('SELECT id FROM columns WHERE board_id = ? AND trigger_json IS NULL AND is_done = 0 ORDER BY position LIMIT 1',
+          epic.board_id)?.id ?? columnIds(epic.board_id)[0]
         if (first === undefined) throw new Error('The board has no columns')
         const ids = draft.map((t, i) => Number(run(
           'INSERT INTO tasks (board_id, epic_id, column_id, position, title, description, auto_start) VALUES (?, ?, ?, ?, ?, ?, ?)',
