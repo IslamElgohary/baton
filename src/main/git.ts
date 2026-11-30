@@ -44,6 +44,11 @@ export function createGit(exec: Exec) {
     diffBranch: async (repo: string, base: string, branch: string) =>
       (await git(repo, 'diff', `${base}...${branch}`)).stdout.slice(0, 100_000) || '(no changes)',
     isDirty: async (dir: string) => (await git(dir, 'status', '--porcelain')).stdout.trim() !== '',
+    headSha: async (dir: string) => (await git(dir, 'rev-parse', 'HEAD')).stdout.trim(),
+    async resetHard(dir: string, sha: string): Promise<void> {
+      await git(dir, 'reset', '--hard', sha)
+      await git(dir, 'clean', '-fd')
+    },
     /** Commit everything in `dir` (used for a finished blocker's leftover uncommitted work). */
     async commitAll(dir: string, message: string): Promise<void> {
       await git(dir, 'add', '-A')

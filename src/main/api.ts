@@ -4,6 +4,7 @@ import { NOTIFY_KINDS, type Column, type DraftTask, type FinishMode, type Harnes
 import { compactDraft, type Breakdowns } from './breakdown'
 import type { Finisher } from './finish'
 import type { Prs } from './prs'
+import type { ReviewGuideOptions, ReviewGuides } from './reviewGuide'
 import type { Db } from './db'
 import type { Git } from './git'
 import type { ExecResult, Harness } from './harnesses/types'
@@ -15,6 +16,7 @@ export interface ApiDeps {
   breakdowns: Breakdowns
   finisher: Finisher
   prs: Prs
+  reviewGuides?: ReviewGuides
   git: Git
   harnesses: Harness[]
   exec: (bin: string, args: string[]) => Promise<ExecResult>
@@ -55,7 +57,7 @@ export function createApi(d: ApiDeps) {
     listPrs: (boardId: number, opts?: { includeClosed?: boolean }) =>
       d.prs.list(d.db.getBoard(boardId).board.repo_path, opts),
     getPrContext: (boardId: number, number: number) => d.prs.getPrContext(boardId, number),
-    async openPrSession(boardId: number, number: number, harness: string, model: string) {
+    openPrSession: async (boardId: number, number: number, harness: string, model: string) => {
       if (!d.harnesses.some((h) => h.id === harness)) throw new Error(`Unknown harness "${harness}"`)
       const res = await d.prs.getPrContext(boardId, number)
       if (!res.reused) {
@@ -88,6 +90,10 @@ export function createApi(d: ApiDeps) {
       for (const draft of approved) {
         await d.prs.postTaskComment(taskId, draft.id)
       }
+    },
+    startReviewGuide: (boardId: number, number: number, opts: ReviewGuideOptions) => {
+      if (!d.reviewGuides) throw new Error('Review guides are not configured')
+      return d.reviewGuides.start(boardId, number, opts)
     },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
