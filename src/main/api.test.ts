@@ -10,7 +10,7 @@ function setup() {
   const api = createApi({
     db, harnesses: [fake],
     runner: { pump: () => {}, onEnter: () => {} } as never,
-    breakdowns: {} as never, finisher: {} as never,
+    breakdowns: {} as never, finisher: {} as never, prs: {} as never,
     git: { assertBranch: async (_r: string, n: string) => { if (n !== 'main') throw new Error('bad') } } as never,
     exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
     pickDirectory: async () => null, openPath: async () => {}, openExternal: async () => {}, openTerminal: async () => {}
