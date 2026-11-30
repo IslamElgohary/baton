@@ -95,6 +95,7 @@ export interface PrCommentDraft {
   body: string
   status: PrCommentDraftStatus
   url?: string
+  error?: string
 }
 
 export type Attention = 'question' | 'done' | 'failed'

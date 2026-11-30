@@ -18,6 +18,28 @@ const STATUS_STYLES: Record<PrCommentDraftStatus, string> = {
 export function PrCommentDraftsPanel({ taskId, drafts, act }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editBody, setEditBody] = useState('')
+  const [postingId, setPostingId] = useState<string | null>(null)
+  const [postingAll, setPostingAll] = useState(false)
+
+  const hasApproved = drafts.some((d) => d.status === 'approved')
+
+  const postOne = async (draftId: string) => {
+    setPostingId(draftId)
+    try {
+      await act(call('postPrComment', taskId, draftId))
+    } finally {
+      setPostingId(null)
+    }
+  }
+
+  const postAll = async () => {
+    setPostingAll(true)
+    try {
+      await act(call('postAllPrComments', taskId))
+    } finally {
+      setPostingAll(false)
+    }
+  }
 
   const startEdit = (draft: PrCommentDraft) => {
     setEditingId(draft.id)
@@ -47,6 +69,16 @@ export function PrCommentDraftsPanel({ taskId, drafts, act }: Props) {
         <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
           PR Comment Drafts ({drafts.length})
         </h3>
+        {hasApproved && (
+          <button
+            type="button"
+            onClick={() => void postAll()}
+            disabled={postingAll || postingId !== null}
+            className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {postingAll ? 'Posting…' : 'Post all approved'}
+          </button>
+        )}
       </div>
 
       {drafts.length === 0 ? (
@@ -100,6 +132,16 @@ export function PrCommentDraftsPanel({ taskId, drafts, act }: Props) {
                           Approve
                         </button>
                       )}
+                      {draft.status === 'approved' && (
+                        <button
+                          type="button"
+                          onClick={() => void postOne(draft.id)}
+                          disabled={postingAll || postingId === draft.id}
+                          className="rounded bg-blue-600 px-2 py-0.5 text-[11px] text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          {postingId === draft.id ? 'Posting…' : 'Post'}
+                        </button>
+                      )}
                       {canDiscard && (
                         <button
                           type="button"
@@ -111,7 +153,22 @@ export function PrCommentDraftsPanel({ taskId, drafts, act }: Props) {
                       )}
                     </div>
                   )}
+                  {isPosted && draft.url && (
+                    <button
+                      type="button"
+                      onClick={() => void act(call('openExternal', draft.url!))}
+                      className="rounded border border-blue-300 px-2 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-950"
+                    >
+                      View on GitHub
+                    </button>
+                  )}
                 </div>
+
+                {draft.error && (
+                  <p className="mb-1.5 rounded bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950/50 dark:text-red-300">
+                    {draft.error}
+                  </p>
+                )}
 
                 {isEditing ? (
                   <div className="space-y-1.5">
