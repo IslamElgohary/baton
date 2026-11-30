@@ -4,6 +4,7 @@ import { NOTIFY_KINDS, type Column, type DraftTask, type FinishMode, type Harnes
 import { compactDraft, type Breakdowns } from './breakdown'
 import type { Finisher } from './finish'
 import type { Prs } from './prs'
+import type { ReviewGuideOptions, ReviewGuides } from './reviewGuide'
 import type { Db } from './db'
 import type { Git } from './git'
 import type { ExecResult, Harness } from './harnesses/types'
@@ -15,6 +16,7 @@ export interface ApiDeps {
   breakdowns: Breakdowns
   finisher: Finisher
   prs: Prs
+  reviewGuides?: ReviewGuides
   git: Git
   harnesses: Harness[]
   exec: (bin: string, args: string[]) => Promise<ExecResult>
@@ -68,6 +70,10 @@ export function createApi(d: ApiDeps) {
         })
       }
       return { task: d.db.getTask(res.task.id), reused: res.reused }
+    },
+    startReviewGuide: (boardId: number, number: number, opts: ReviewGuideOptions) => {
+      if (!d.reviewGuides) throw new Error('Review guides are not configured')
+      return d.reviewGuides.start(boardId, number, opts)
     },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
