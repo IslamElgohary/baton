@@ -80,7 +80,9 @@ export const ARGS: { [K in keyof Api]: Check[] } = {
   getSettings: [],
   saveSettings: [obj],
   listHarnesses: [opt(bool)],
-  loginHarness: [str]
+  loginHarness: [str],
+  // prs
+  listPrs: [id, opt(patch({ includeClosed: bool }))]
 }
 
 /** Throws unless `name` is an API method and `args` pass its checks (no extra arguments). */

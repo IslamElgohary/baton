@@ -15,6 +15,7 @@ import {
   saveCollapsedEpicSubsections,
   toggleEpicSubsection,
 } from './epicSubsections'
+import { PrsView } from './PrsView'
 import { Settings } from './Settings'
 
 const LAST_BOARD = 'lastBoardId'
@@ -27,7 +28,7 @@ export function App() {
   const [boards, setBoards] = useState<BoardSummary[]>([])
   const [boardId, setBoardId] = useState<number | null>(store.get())
   const [data, setData] = useState<BoardData | null>(null)
-  const [view, setView] = useState<'board' | 'settings'>('board')
+  const [view, setView] = useState<'board' | 'prs' | 'settings'>('board')
   const [harnesses, setHarnesses] = useState<HarnessInfo[]>([])
   const [error, setError] = useState<string | null>(null)
   const [epicFilter, setEpicFilter] = useState<number | null>(null)
@@ -105,6 +106,15 @@ export function App() {
         ))}
         <button className="btn mt-1" onClick={newBoard}>+ New board</button>
 
+        {data && (
+          <button
+            onClick={() => setView('prs')}
+            className={`mt-2 rounded-md px-2 py-1 text-left text-sm ${view === 'prs' ? 'bg-neutral-200 dark:bg-neutral-800' : 'hover:bg-neutral-100 dark:hover:bg-neutral-900'}`}
+          >
+            PRs
+          </button>
+        )}
+
         {data && view === 'board' && (
           <div className="mt-5 flex flex-col gap-1">
             <div className="flex items-center px-2 text-xs font-semibold text-neutral-500 uppercase">
@@ -147,6 +157,8 @@ export function App() {
         )}
         {view === 'settings' ? (
           <Settings harnesses={harnesses} reload={loadHarnesses} act={act} />
+        ) : view === 'prs' && data ? (
+          <PrsView board={data.board} />
         ) : data ? (
           <Board data={data} setData={setData} harnesses={harnesses} act={act} epicFilter={epicFilter} enabledStatuses={epicStatuses} />
         ) : (
