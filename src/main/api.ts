@@ -54,6 +54,7 @@ export function createApi(d: ApiDeps) {
     getBoard: (id: number) => d.db.getBoard(id),
     listPrs: (boardId: number, opts?: { includeClosed?: boolean }) =>
       d.prs.list(d.db.getBoard(boardId).board.repo_path, opts),
+    getPrContext: (boardId: number, number: number) => d.prs.getPrContext(boardId, number),
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
       if (!dir) return null

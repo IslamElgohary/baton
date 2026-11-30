@@ -1,7 +1,12 @@
-import type { PrCheckStatus, PrReviewDecision, PrState, PrSummary } from '../shared/types'
+import { join } from 'node:path'
+import type { PrCheckStatus, PrReviewDecision, PrState, PrSummary, Task } from '../shared/types'
+import type { DB } from './db'
+import type { Git } from './git'
 import type { ExecResult } from './harnesses/types'
 
 export type GhRunner = (args: string[], cwd: string) => Promise<ExecResult>
+
+export const MAX_DIFF_CHARS = 50_000
 
 const PR_LIST_FIELDS = [
   'number',
@@ -83,7 +88,94 @@ function mapGhError(r: ExecResult): Error {
   return new Error((r.stderr || r.stdout).trim() || 'Failed to list pull requests')
 }
 
-export function createPrs(d: { gh: GhRunner }) {
+const PR_VIEW_FIELDS = [
+  'title',
+  'body',
+  'headRefName',
+  'baseRefName',
+  'files',
+  'comments',
+  'reviews',
+  'statusCheckRollup',
+  'isCrossRepository'
+].join(',')
+
+export interface PrComment {
+  author: string
+  body: string
+}
+
+export interface PrReview {
+  author: string
+  state: string
+  body: string
+}
+
+export interface PrContext {
+  number: number
+  title: string
+  body: string
+  headRefName: string
+  baseRefName: string
+  files: string[]
+  comments: PrComment[]
+  reviews: PrReview[]
+  checks: PrCheckStatus
+  diff: string
+  diffTruncated: boolean
+}
+
+export interface PrContextResult {
+  task: Task
+  context?: PrContext
+  seedPrompt?: string
+  reused: boolean
+}
+
+/** Pure seed-prompt builder rendering PR title, description, changed files, diff, review comments, and CI status. */
+export function buildPrSeedPrompt(ctx: PrContext): string {
+  const filesSection = ctx.files.length > 0 ? ctx.files.map((f) => `- ${f}`).join('\n') : '(none)'
+  const commentLines: string[] = []
+  for (const c of ctx.comments) {
+    if (c.body.trim()) commentLines.push(`- **${c.author || 'unknown'}**: ${c.body.trim()}`)
+  }
+  for (const r of ctx.reviews) {
+    const body = r.body.trim()
+    if (body || r.state) {
+      commentLines.push(`- **${r.author || 'unknown'}** (${r.state || 'REVIEW'}): ${body || '(no comment)'}`)
+    }
+  }
+  const commentsSection = commentLines.length > 0 ? commentLines.join('\n') : '(none)'
+
+  return [
+    `# PR #${ctx.number}: ${ctx.title}`,
+    `Branch: \`${ctx.headRefName}\` -> \`${ctx.baseRefName}\``,
+    '',
+    '## Description',
+    ctx.body.trim() || '(no description)',
+    '',
+    '## CI Status',
+    ctx.checks,
+    '',
+    '## Changed Files',
+    filesSection,
+    '',
+    '## Review Comments',
+    commentsSection,
+    '',
+    '## Diff',
+    '```diff',
+    ctx.diff || '(empty diff)',
+    '```'
+  ].join('\n')
+}
+
+export function createPrs(d: {
+  gh: GhRunner
+  db?: Pick<DB, 'getBoard' | 'findTaskByPr' | 'createTask' | 'setTaskState' | 'getTask'>
+  git?: Pick<Git, 'fetchPrHead' | 'ensureWorktree'>
+  worktreeRoot?: string
+}) {
   return {
     async list(repoPath: string, opts: { includeClosed?: boolean } = {}): Promise<PrSummary[]> {
       const state = opts.includeClosed ? 'all' : 'open'
@@ -104,6 +196,88 @@ export function createPrs(d: { gh: GhRunner }) {
         updatedAt: item.updatedAt,
         url: item.url
       }))
+    },
+
+    async getPrContext(boardId: number, number: number): Promise<PrContextResult> {
+      if (!d.db || !d.git) throw new Error('DB and Git helpers are required for getPrContext')
+
+      const existing = d.db.findTaskByPr(boardId, number)
+      if (existing) {
+        return { task: existing, reused: true }
+      }
+
+      const { board, columns } = d.db.getBoard(boardId)
+      const repoPath = board.repo_path
+      if (columns.length === 0) throw new Error('Board has no columns')
+
+      const viewRes = await d.gh(['pr', 'view', String(number), '--json', PR_VIEW_FIELDS], repoPath)
+      if (viewRes.code !== 0) throw mapGhError(viewRes)
+
+      const raw = JSON.parse(viewRes.stdout) as {
+        title: string
+        body?: string | null
+        headRefName: string
+        baseRefName: string
+        files?: Array<{ path?: string }> | null
+        comments?: Array<{ author?: { login?: string } | null; body?: string | null }> | null
+        reviews?: Array<{ author?: { login?: string } | null; state?: string | null; body?: string | null }> | null
+        statusCheckRollup?: RawCheckItem[] | null
+        isCrossRepository?: boolean
+      }
+
+      if (raw.isCrossRepository) {
+        throw new Error("Fork PRs aren't supported yet")
+      }
+
+      const diffRes = await d.gh(['pr', 'diff', String(number)], repoPath)
+      if (diffRes.code !== 0) throw mapGhError(diffRes)
+
+      const rawDiff = diffRes.stdout
+      const diffTruncated = rawDiff.length > MAX_DIFF_CHARS
+      const diff = diffTruncated
+        ? `${rawDiff.slice(0, MAX_DIFF_CHARS)}\n\n... [diff truncated: showing first ${MAX_DIFF_CHARS} of ${rawDiff.length} characters]`
+        : rawDiff
+
+      const context: PrContext = {
+        number,
+        title: raw.title,
+        body: raw.body ?? '',
+        headRefName: raw.headRefName,
+        baseRefName: raw.baseRefName,
+        files: (raw.files ?? []).map((f) => f.path ?? '').filter(Boolean),
+        comments: (raw.comments ?? []).map((c) => ({ author: c.author?.login ?? '', body: c.body ?? '' })),
+        reviews: (raw.reviews ?? []).map((r) => ({
+          author: r.author?.login ?? '',
+          state: r.state ?? '',
+          body: r.body ?? ''
+        })),
+        checks: summarizeChecks(raw.statusCheckRollup),
+        diff,
+        diffTruncated
+      }
+
+      const seedPrompt = buildPrSeedPrompt(context)
+
+      await d.git.fetchPrHead(repoPath, number, raw.headRefName)
+
+      const taskId = d.db.createTask(boardId, columns[0].id, raw.title, seedPrompt)
+      const worktreePath = d.worktreeRoot
+        ? join(d.worktreeRoot, String(taskId))
+        : join(repoPath, '.baton', 'worktrees', String(taskId))
+
+      await d.git.ensureWorktree(repoPath, raw.baseRefName, raw.headRefName, worktreePath)
+      d.db.setTaskState(taskId, {
+        branch: raw.headRefName,
+        worktree_path: worktreePath,
+        pr_number: number
+      })
+
+      return {
+        task: d.db.getTask(taskId),
+        context,
+        seedPrompt,
+        reused: false
+      }
     }
   }
 }
