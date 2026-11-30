@@ -112,6 +112,11 @@ export function createGit(exec: Exec) {
       if (r.code !== 0 && existsSync(dir)) throw new Error(`git worktree remove failed: ${r.stderr.trim()}`)
       await git(repo, 'worktree', 'prune')
     },
+    /** Fetch a PR's head ref into local `branch` without checking it out in the main repo. */
+    async fetchPrHead(repo: string, prNumber: number, branch: string): Promise<void> {
+      const r = await git(repo, 'fetch', 'origin', `pull/${prNumber}/head:${branch}`)
+      if (r.code !== 0) throw new Error(`git fetch pull/${prNumber}/head:${branch} failed: ${r.stderr.trim()}`)
+    },
     /** Create the worktree at `dir` on `branch` (from `base`) unless it already exists. */
     async ensureWorktree(repo: string, base: string, branch: string, dir: string): Promise<void> {
       if (existsSync(dir)) return
