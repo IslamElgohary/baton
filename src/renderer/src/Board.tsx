@@ -63,18 +63,27 @@ interface Props {
   /** Show only this epic's tasks (new tasks join it). */
   epicFilter: number | null
   enabledStatuses: readonly EpicStatus[]
+  initialOpenTask?: number | null
+  onInitialOpenTaskHandled?: () => void
 }
 
 /** Per-card extras: its epic. */
 export type Meta = Map<number, { epic?: Epic }>
 
-export function Board({ data, setData, harnesses, act, epicFilter, enabledStatuses }: Props) {
+export function Board({ data, setData, harnesses, act, epicFilter, enabledStatuses, initialOpenTask, onInitialOpenTaskHandled }: Props) {
   const { board, columns, tasks } = data
   const meta: Meta = new Map(tasks.map((t) => [t.id, { epic: data.epics.find((e) => e.id === t.epic_id) }]))
   const visible = visibleTasks(data, epicFilter, enabledStatuses)
   const [dragging, setDragging] = useState<string | null>(null)
   const [editColumn, setEditColumn] = useState<Column | null>(null)
   const [openTask, setOpenTask] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (initialOpenTask != null) {
+      setOpenTask(initialOpenTask)
+      onInitialOpenTaskHandled?.()
+    }
+  }, [initialOpenTask, onInitialOpenTaskHandled])
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
   function onDragEnd({ active, over }: DragEndEvent) {
