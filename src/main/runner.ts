@@ -5,6 +5,7 @@ import type { Db } from './db'
 import type { Git } from './git'
 import type { Harness } from './harnesses/types'
 import { protocol, startSession, type Marker, type Spawn } from './session'
+import { PR_COMMENTS_ARTIFACT, parsePrCommentDrafts } from './prs'
 
 export interface RunnerDeps {
   db: Db
@@ -190,6 +191,10 @@ export function createRunner(d: RunnerDeps) {
         onSessionId: (id) => d.db.setRunSession(runId, id),
         onArtifact: (x) => {
           d.db.saveArtifact({ task_id: taskId, run_id: runId, column_id: col.id, ...x })
+          if (x.name === PR_COMMENTS_ARTIFACT) {
+            const parsed = parsePrCommentDrafts(x.content)
+            if (parsed) d.db.setPrCommentDrafts(taskId, parsed)
+          }
           changed()
         }
       })
@@ -297,6 +302,50 @@ export function createRunner(d: RunnerDeps) {
   return {
     /** A task landed in a column (moved or created): start a new session if it has a trigger. */
     onEnter: (taskId: number) => enter(taskId, false),
+    /** Start a one-off session on a task (e.g. from the PRs view) in its existing worktree without requiring a column trigger. */
+    startAdhoc(taskId: number, opts: { harness: string; model: string; permission: 'read' | 'full'; prompt: string }) {
+      if (active.has(taskId)) return
+      const harness = d.harnesses.find((h) => h.id === opts.harness)
+      if (!harness) throw new Error(`Unknown harness "${opts.harness}"`)
+      const bin = d.resolveBin(harness.id)
+      if (!bin) throw new Error(`${harness.name} CLI (${harness.bin}) not found. Check Settings.`)
+      const task = d.db.getTask(taskId)
+      if (!task.worktree_path) throw new Error('Task has no worktree')
+
+      const runId = d.db.createRun({ task_id: taskId, column_id: task.column_id, harness: opts.harness, model: opts.model })
+      const a: Active = { stop: null, forceStop: null, runId, columnId: task.column_id, killReason: null, route: false, move: false }
+      active.set(taskId, a)
+      d.db.setStatus(taskId, 'running')
+      changed()
+
+      const record = (e: SessionEvent) => {
+        d.db.appendEvent(runId, e)
+      }
+      const settings = d.db.getSettings()
+      const firstTurn = opts.prompt + (harness.promptNote?.(opts.permission) ?? '') + protocol({ questions: true })
+      record({ kind: 'info', text: `Started ${harness.name} session · ${opts.model || 'default model'} · ${opts.permission === 'read' ? 'read-only' : 'full-auto'} · ${task.worktree_path}` })
+      const session = startSession({
+        harness, bin, cwd: task.worktree_path, model: opts.model, permission: opts.permission,
+        firstTurn,
+        maxTurns: settings.maxTurns,
+        idleTimeoutMin: settings.idleTimeoutMin,
+        spawn: d.spawn,
+        onEvent: record,
+        onSessionId: (id) => d.db.setRunSession(runId, id),
+        onArtifact: (x) => {
+          d.db.saveArtifact({ task_id: taskId, run_id: runId, column_id: task.column_id, ...x })
+          if (x.name === PR_COMMENTS_ARTIFACT) {
+            const parsed = parsePrCommentDrafts(x.content)
+            if (parsed) d.db.setPrCommentDrafts(taskId, parsed)
+          }
+          changed()
+        }
+      })
+      a.stop = session.kill
+      a.forceStop = session.forceKill
+      if (a.killReason) session.kill(a.killReason)
+      void session.result.then((res) => finish(taskId, a, res))
+    },
     /** "Run again": continue the task's last session in its current column. */
     retry: (taskId: number) => {
       d.db.setTaskState(taskId, { failure_bounces: 0 })

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { NOTIFY_KINDS, type Column, type DraftTask, type FinishMode, type HarnessInfo, type Settings, type Trigger } from '../shared/types'
 import { compactDraft, type Breakdowns } from './breakdown'
 import type { Finisher } from './finish'
+import type { Prs } from './prs'
 import type { Db } from './db'
 import type { Git } from './git'
 import type { ExecResult, Harness } from './harnesses/types'
@@ -13,6 +14,7 @@ export interface ApiDeps {
   runner: Runner
   breakdowns: Breakdowns
   finisher: Finisher
+  prs: Prs
   git: Git
   harnesses: Harness[]
   exec: (bin: string, args: string[]) => Promise<ExecResult>
@@ -50,6 +52,30 @@ export function createApi(d: ApiDeps) {
     // boards
     listBoards: () => d.db.listBoards(),
     getBoard: (id: number) => d.db.getBoard(id),
+    listPrs: (boardId: number, opts?: { includeClosed?: boolean }) =>
+      d.prs.list(d.db.getBoard(boardId).board.repo_path, opts),
+    getPrContext: (boardId: number, number: number) => d.prs.getPrContext(boardId, number),
+    async openPrSession(boardId: number, number: number, harness: string, model: string) {
+      if (!d.harnesses.some((h) => h.id === harness)) throw new Error(`Unknown harness "${harness}"`)
+      const res = await d.prs.getPrContext(boardId, number)
+      if (!res.reused) {
+        d.db.updateTask(res.task.id, { harness, model: model || null })
+        d.runner.startAdhoc(res.task.id, {
+          harness,
+          model,
+          permission: 'full',
+          prompt: res.seedPrompt ?? res.task.description
+        })
+      }
+      return { task: d.db.getTask(res.task.id), reused: res.reused }
+    },
+    updatePrCommentDraft(
+      taskId: number,
+      draftId: string,
+      patch: { body?: string; status?: import('../shared/types').PrCommentDraftStatus }
+    ) {
+      return d.db.updatePrCommentDraft(taskId, draftId, patch)
+    },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
       if (!dir) return null

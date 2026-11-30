@@ -7,6 +7,7 @@ import type { NotifyKind, PushEvent } from '../shared/types'
 import { createApi } from './api'
 import { createBreakdowns } from './breakdown'
 import { createFinisher } from './finish'
+import { createPrs } from './prs'
 import { createDb } from './db'
 import { createGit } from './git'
 import { harnesses } from './harnesses'
@@ -71,16 +72,15 @@ app.whenReady().then(async () => {
     worktreeRoot: join(app.getPath('userData'), 'worktrees')
   })
   const breakdowns = createBreakdowns({ db, harnesses, resolveBin, spawn, push })
-  const finisher = createFinisher({
-    db, git, push, notify, isActive: runner.isActive,
-    gh: async (args, cwd) => {
-      const bin = which('gh')
-      if (!bin) return { code: 127, stdout: '', stderr: 'GitHub CLI (gh) not found on PATH. Install it and run `gh auth login`.' }
-      return exec(bin, args, { cwd, timeoutMs: 120_000 })
-    }
-  })
+  const gh = async (args: string[], cwd: string) => {
+    const bin = which('gh')
+    if (!bin) return { code: 127, stdout: '', stderr: 'GitHub CLI (gh) not found on PATH. Install it and run `gh auth login`.' }
+    return exec(bin, args, { cwd, timeoutMs: 120_000 })
+  }
+  const prs = createPrs({ gh, db, git })
+  const finisher = createFinisher({ db, git, push, notify, isActive: runner.isActive, gh })
   const api = createApi({
-    db, runner, breakdowns, finisher, git, harnesses, exec, resolveBin, openTerminal,
+    db, runner, breakdowns, finisher, prs, git, harnesses, exec, resolveBin, openTerminal,
     pickDirectory: async () => {
       const r = await dialog.showOpenDialog({ properties: ['openDirectory'], message: 'Choose a git repository' })
       return r.canceled ? null : r.filePaths[0]
