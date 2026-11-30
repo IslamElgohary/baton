@@ -184,17 +184,39 @@ export function createApi(d: ApiDeps) {
     getRunEvents: (runId: number) => d.db.runEvents(runId),
     finishTask: (id: number) => d.finisher.finish(id),
     removeWorktree: (id: number) => d.finisher.cleanup(id),
-    /** The task's changes vs the base branch (from its worktree, or its branch once the worktree is gone). */
+    /** The task's changes vs the base branch (or PR base ref for PR cards). */
     async getChanges(id: number, ignoreWhitespace = false): Promise<string> {
       const opts = { ignoreWhitespace, maxChars: 1_000_000 }
       const t = d.db.getTask(id)
       const { board } = d.db.getBoard(t.board_id)
-      if (t.worktree_path && existsSync(t.worktree_path)) return d.git.diff(t.worktree_path, board.base_branch, opts)
-      if (!t.branch) return '(no branch yet)'
-      // After a local merge base...branch is empty: diff from where the branch left base instead.
-      return t.merge_base
-        ? d.git.diffRange(board.repo_path, t.merge_base, t.branch, opts)
-        : d.git.diffBranch(board.repo_path, board.base_branch, t.branch, opts)
+      let base = board.base_branch
+      if (t.pr_number != null) {
+        const prBase = d.prs?.resolvePrBaseRef
+          ? await d.prs.resolvePrBaseRef(board.repo_path, t.pr_number).catch(() => null)
+          : null
+        if (prBase) {
+          base = prBase
+        } else if (d.prs?.getPrDiff) {
+          const ghDiff = await d.prs.getPrDiff(board.repo_path, t.pr_number, opts.maxChars).catch(() => null)
+          if (ghDiff) return ghDiff
+        }
+      }
+      let diff: string
+      if (t.worktree_path && existsSync(t.worktree_path)) {
+        diff = await d.git.diff(t.worktree_path, base, opts)
+      } else if (!t.branch) {
+        return '(no branch yet)'
+      } else {
+        // After a local merge base...branch is empty: diff from where the branch left base instead.
+        diff = t.merge_base
+          ? await d.git.diffRange(board.repo_path, t.merge_base, t.branch, opts)
+          : await d.git.diffBranch(board.repo_path, base, t.branch, opts)
+      }
+      if (t.pr_number != null && diff === '(no changes)' && d.prs?.getPrDiff) {
+        const ghDiff = await d.prs.getPrDiff(board.repo_path, t.pr_number, opts.maxChars).catch(() => null)
+        if (ghDiff) return ghDiff
+      }
+      return diff
     },
     openPr(id: number) {
       const url = d.db.getTask(id).pr_url

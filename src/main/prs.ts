@@ -299,9 +299,29 @@ export function createPrs(d: {
   gh: GhRunner
   db?: Pick<Db, 'getBoard' | 'findTaskByPr' | 'createTask' | 'setTaskState' | 'getTask'> &
     Partial<Pick<Db, 'setPrCommentDrafts'>>
-  git?: Pick<Git, 'fetchPrHead' | 'ensureWorktree'>
+  git?: Pick<Git, 'fetchPrHead' | 'ensureWorktree'> & Partial<Pick<Git, 'hasRef' | 'fetchBranch'>>
   worktreeRoot?: string
 }) {
+  const prBaseCache = new Map<string, string>()
+  const fetchedBaseRefs = new Set<string>()
+
+  async function getPrBaseBranch(repoPath: string, prNumber: number): Promise<string | null> {
+    const key = `${repoPath}#${prNumber}`
+    const cached = prBaseCache.get(key)
+    if (cached) return cached
+    const r = await d.gh(['pr', 'view', String(prNumber), '--json', 'baseRefName'], repoPath)
+    if (r.code !== 0) return null
+    try {
+      const parsed = JSON.parse(r.stdout) as { baseRefName?: string }
+      const baseRefName = typeof parsed.baseRefName === 'string' ? parsed.baseRefName.trim() : ''
+      if (!baseRefName) return null
+      prBaseCache.set(key, baseRefName)
+      return baseRefName
+    } catch {
+      return null
+    }
+  }
+
   return {
     async list(repoPath: string, opts: { includeClosed?: boolean } = {}): Promise<PrSummary[]> {
       const state = opts.includeClosed ? 'all' : 'open'
@@ -384,6 +404,15 @@ export function createPrs(d: {
       }
 
       const seedPrompt = buildPrSeedPrompt(context)
+
+      if (raw.baseRefName) {
+        prBaseCache.set(`${repoPath}#${number}`, raw.baseRefName)
+        const fetchKey = `${repoPath}#${raw.baseRefName}`
+        if (!fetchedBaseRefs.has(fetchKey) && d.git.fetchBranch) {
+          fetchedBaseRefs.add(fetchKey)
+          await d.git.fetchBranch(repoPath, raw.baseRefName).catch(() => false)
+        }
+      }
 
       await d.git.fetchPrHead(repoPath, number, raw.headRefName)
 
@@ -475,6 +504,29 @@ export function createPrs(d: {
         next[index] = { ...draft, status: 'approved', error: message }
       }
       d.db.setPrCommentDrafts?.(taskId, next)
+    },
+
+    /** Resolve the git ref (`origin/<base>` or `<base>`) for a PR's base branch so diffs match the PR on GitHub. */
+    async resolvePrBaseRef(repoPath: string, prNumber: number): Promise<string | null> {
+      const baseBranch = await getPrBaseBranch(repoPath, prNumber)
+      if (!baseBranch) return null
+      const fetchKey = `${repoPath}#${baseBranch}`
+      if (!fetchedBaseRefs.has(fetchKey) && d.git?.fetchBranch) {
+        fetchedBaseRefs.add(fetchKey)
+        await d.git.fetchBranch(repoPath, baseBranch).catch(() => false)
+      }
+      if (d.git?.hasRef) {
+        if (await d.git.hasRef(repoPath, `refs/remotes/origin/${baseBranch}`)) return `origin/${baseBranch}`
+        if (await d.git.hasRef(repoPath, `refs/heads/${baseBranch}`)) return baseBranch
+      }
+      return null
+    },
+
+    /** Fetch the PR's unified diff directly via `gh pr diff` (fallback when local base ref is unavailable or PR is merged). */
+    async getPrDiff(repoPath: string, prNumber: number, maxChars = 1_000_000): Promise<string | null> {
+      const r = await d.gh(['pr', 'diff', String(prNumber)], repoPath)
+      if (r.code !== 0) return null
+      return r.stdout.length > maxChars ? r.stdout.slice(0, maxChars) + '\n… (diff truncated)' : r.stdout || '(no changes)'
     }
   }
 }

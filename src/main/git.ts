@@ -138,6 +138,11 @@ export function createGit(exec: Exec) {
       const r = await git(repo, 'fetch', 'origin', `pull/${prNumber}/head:${branch}`)
       if (r.code !== 0) throw new Error(`git fetch pull/${prNumber}/head:${branch} failed: ${r.stderr.trim()}`)
     },
+    hasRef: async (repo: string, ref: string): Promise<boolean> =>
+      (await git(repo, 'rev-parse', '--verify', '--quiet', ref)).code === 0,
+    /** Fetch `branch` from `origin` into `refs/remotes/origin/<branch>` (best-effort). */
+    fetchBranch: async (repo: string, branch: string): Promise<boolean> =>
+      (await git(repo, 'fetch', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`)).code === 0,
     /** Create the worktree at `dir` on `branch` (from `base`) unless it already exists. */
     async ensureWorktree(repo: string, base: string, branch: string, dir: string): Promise<void> {
       if (existsSync(dir)) return

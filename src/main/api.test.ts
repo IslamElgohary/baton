@@ -249,3 +249,35 @@ test('getChanges forwards ignoreWhitespace and expanded maxChars to git diff hel
     { fn: 'diffRange', args: ['/repo', 'abc123', 'baton/2-merged', { ignoreWhitespace: true, maxChars: 1_000_000 }] }
   ])
 })
+
+test('getChanges diffs PR cards against the PR base ref and falls back to gh pr diff', async () => {
+  const calls: { fn: string; args: unknown[] }[] = []
+  const db = createDb(':memory:')
+  const boardId = db.createBoard('b', '/repo', 'main', 'fake')
+  const col = db.getBoard(boardId).columns[1]
+  const tStaging = db.createTask(boardId, col.id, 'PR #792')
+  db.setTaskState(tStaging, { branch: 'feat/x', pr_number: 792 })
+  const tFallback = db.createTask(boardId, col.id, 'PR #793')
+  db.setTaskState(tFallback, { branch: 'feat/y', pr_number: 793 })
+
+  const api = createApi({
+    db, harnesses: [fake],
+    runner: { pump: () => {}, onEnter: () => {} } as never,
+    breakdowns: {} as never, finisher: {} as never,
+    prs: {
+      resolvePrBaseRef: async (_repo: string, num: number) => (num === 792 ? 'origin/staging' : null),
+      getPrDiff: async (_repo: string, num: number) => `gh-diff-${num}`
+    } as never,
+    git: {
+      diffBranch: async (...args: unknown[]) => { calls.push({ fn: 'diffBranch', args }); return 'pr-git-diff' }
+    } as never,
+    exec: async () => ({ code: 0, stdout: '', stderr: '' }), resolveBin: () => null,
+    pickDirectory: async () => null, openPath: async () => {}, openExternal: async () => {}, openTerminal: async () => {}
+  })
+
+  expect(await api.getChanges(tStaging)).toBe('pr-git-diff')
+  expect(calls).toEqual([
+    { fn: 'diffBranch', args: ['/repo', 'origin/staging', 'feat/x', { ignoreWhitespace: false, maxChars: 1_000_000 }] }
+  ])
+  expect(await api.getChanges(tFallback)).toBe('gh-diff-793')
+})

@@ -707,4 +707,37 @@ describe('posting PR comment drafts via gh', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('resolvePrBaseRef caches baseRefName, fetches once, and prefers origin/<base>', async () => {
+    const ghCalls: string[][] = []
+    const fetchCalls: string[] = []
+    const prs = createPrs({
+      gh: async (args) => {
+        ghCalls.push(args)
+        if (args[0] === 'pr' && args[1] === 'view') {
+          return { code: 0, stdout: JSON.stringify({ baseRefName: 'staging' }), stderr: '' }
+        }
+        if (args[0] === 'pr' && args[1] === 'diff') {
+          return { code: 0, stdout: 'diff --git a/a.ts b/a.ts\n', stderr: '' }
+        }
+        return { code: 1, stdout: '', stderr: '' }
+      },
+      git: {
+        fetchPrHead: async () => {},
+        ensureWorktree: async () => {},
+        fetchBranch: async (_repo, branch) => {
+          fetchCalls.push(branch)
+          return true
+        },
+        hasRef: async (_repo, ref) => ref === 'refs/remotes/origin/staging'
+      }
+    })
+
+    expect(await prs.resolvePrBaseRef('/tmp/repo', 792)).toBe('origin/staging')
+    expect(await prs.resolvePrBaseRef('/tmp/repo', 792)).toBe('origin/staging')
+    expect(ghCalls).toEqual([['pr', 'view', '792', '--json', 'baseRefName']])
+    expect(fetchCalls).toEqual(['staging'])
+
+    expect(await prs.getPrDiff('/tmp/repo', 792)).toBe('diff --git a/a.ts b/a.ts\n')
+  })
 })
