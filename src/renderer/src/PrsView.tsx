@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Board, PrCheckStatus, PrReviewDecision, PrState, PrSummary } from '../../shared/types'
+import type { Board, HarnessInfo, PrCheckStatus, PrReviewDecision, PrState, PrSummary } from '../../shared/types'
 import { call } from './api'
+import { HarnessModelPicker } from './TaskDialog'
 
 export function formatRelativeTime(iso: string, now = Date.now()): string {
   const ts = Date.parse(iso)
@@ -97,12 +98,49 @@ export function formatPrState(state: PrState): { label: string; className: strin
   }
 }
 
-export function PrsView({ board }: { board: Board }) {
+export function PrsView({
+  board,
+  harnesses = [],
+  onOpenTask
+}: {
+  board: Board
+  harnesses?: HarnessInfo[]
+  onOpenTask?: (taskId: number) => void
+}) {
   const [prs, setPrs] = useState<PrSummary[]>([])
   const [includeClosed, setIncludeClosed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [pickerPr, setPickerPr] = useState<number | null>(null)
+  const [selectedHarness, setSelectedHarness] = useState<string>(() => harnesses.find((h) => h.path)?.id ?? harnesses[0]?.id ?? '')
+  const [selectedModel, setSelectedModel] = useState<string>('')
+  const [openingPr, setOpeningPr] = useState<number | null>(null)
+  const [rowError, setRowError] = useState<{ prNumber: number; message: string } | null>(null)
   const latest = useRef(0)
+
+  useEffect(() => {
+    if (!selectedHarness && harnesses.length > 0) {
+      setSelectedHarness(harnesses.find((h) => h.path)?.id ?? harnesses[0].id)
+    }
+  }, [harnesses, selectedHarness])
+
+  const openSession = async (prNumber: number) => {
+    if (!selectedHarness) {
+      setRowError({ prNumber, message: 'No harness selected. Check Settings.' })
+      return
+    }
+    setOpeningPr(prNumber)
+    setRowError(null)
+    try {
+      const res = await call('openPrSession', board.id, prNumber, selectedHarness, selectedModel)
+      setPickerPr(null)
+      onOpenTask?.(res.task.id)
+    } catch (e) {
+      setRowError({ prNumber, message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setOpeningPr(null)
+    }
+  }
 
   const loadPrs = useCallback(async () => {
     const n = ++latest.current
@@ -199,6 +237,17 @@ export function PrsView({ board }: { board: Board }) {
                     )}
                     <button
                       type="button"
+                      className="btn-primary text-xs"
+                      onClick={() => {
+                        setRowError(null)
+                        setPickerPr(pickerPr === pr.number ? null : pr.number)
+                      }}
+                      disabled={openingPr === pr.number}
+                    >
+                      Open session
+                    </button>
+                    <button
+                      type="button"
                       className="btn text-xs"
                       onClick={() => void loadPrs()}
                       disabled={loading}
@@ -216,6 +265,44 @@ export function PrsView({ board }: { board: Board }) {
                       Open on GitHub
                     </a>
                   </div>
+                  {pickerPr === pr.number && (
+                    <div className="mt-2 w-full rounded-md border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+                      <HarnessModelPicker
+                        harness={selectedHarness}
+                        model={selectedModel}
+                        harnesses={harnesses}
+                        listId={`pr-models-${pr.number}`}
+                        onHarnessChange={(h) => {
+                          setSelectedHarness(h)
+                          setSelectedModel('')
+                        }}
+                        onModelChange={setSelectedModel}
+                      />
+                      <div className="mt-3 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          className="btn text-xs"
+                          onClick={() => setPickerPr(null)}
+                          disabled={openingPr === pr.number}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary text-xs"
+                          onClick={() => void openSession(pr.number)}
+                          disabled={openingPr === pr.number || !selectedHarness}
+                        >
+                          {openingPr === pr.number ? 'Opening…' : 'Start session'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {rowError?.prNumber === pr.number && (
+                    <div className="mt-2 w-full rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/60 dark:text-red-200">
+                      {rowError.message}
+                    </div>
+                  )}
                 </div>
               )
             })}

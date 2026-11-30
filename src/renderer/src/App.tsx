@@ -29,6 +29,7 @@ export function App() {
   const [boardId, setBoardId] = useState<number | null>(store.get())
   const [data, setData] = useState<BoardData | null>(null)
   const [view, setView] = useState<'board' | 'prs' | 'settings'>('board')
+  const [openTaskId, setOpenTaskId] = useState<number | null>(null)
   const [harnesses, setHarnesses] = useState<HarnessInfo[]>([])
   const [error, setError] = useState<string | null>(null)
   const [epicFilter, setEpicFilter] = useState<number | null>(null)
@@ -158,9 +159,9 @@ export function App() {
         {view === 'settings' ? (
           <Settings harnesses={harnesses} reload={loadHarnesses} act={act} />
         ) : view === 'prs' && data ? (
-          <PrsView board={data.board} />
+          <PrsView board={data.board} harnesses={harnesses} onOpenTask={(id) => { setOpenTaskId(id); setView('board') }} />
         ) : data ? (
-          <Board data={data} setData={setData} harnesses={harnesses} act={act} epicFilter={epicFilter} enabledStatuses={epicStatuses} />
+          <Board data={data} setData={setData} harnesses={harnesses} act={act} epicFilter={epicFilter} enabledStatuses={epicStatuses} initialOpenTask={openTaskId} onInitialOpenTaskHandled={() => setOpenTaskId(null)} />
         ) : (
           <div className="m-auto text-center text-sm text-neutral-500">
             <p className="mb-3">No boards yet. A board points at a local git repository.</p>

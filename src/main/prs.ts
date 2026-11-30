@@ -166,7 +166,11 @@ export function buildPrSeedPrompt(ctx: PrContext): string {
     '## Diff',
     '```diff',
     ctx.diff || '(empty diff)',
-    '```'
+    '```',
+    '',
+    '## Rules',
+    '- Do not push to any remote (pushing stays a user action).',
+    '- Do not post comments, reviews, or anything to GitHub unless explicitly asked.'
   ].join('\n')
 }
 

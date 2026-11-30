@@ -55,6 +55,20 @@ export function createApi(d: ApiDeps) {
     listPrs: (boardId: number, opts?: { includeClosed?: boolean }) =>
       d.prs.list(d.db.getBoard(boardId).board.repo_path, opts),
     getPrContext: (boardId: number, number: number) => d.prs.getPrContext(boardId, number),
+    async openPrSession(boardId: number, number: number, harness: string, model: string) {
+      if (!d.harnesses.some((h) => h.id === harness)) throw new Error(`Unknown harness "${harness}"`)
+      const res = await d.prs.getPrContext(boardId, number)
+      if (!res.reused) {
+        d.db.updateTask(res.task.id, { harness, model: model || null })
+        d.runner.startAdhoc(res.task.id, {
+          harness,
+          model,
+          permission: 'full',
+          prompt: res.seedPrompt ?? res.task.description
+        })
+      }
+      return { task: d.db.getTask(res.task.id), reused: res.reused }
+    },
     async newBoard(): Promise<number | null> {
       const dir = await d.pickDirectory()
       if (!dir) return null

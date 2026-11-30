@@ -82,7 +82,9 @@ export const ARGS: { [K in keyof Api]: Check[] } = {
   listHarnesses: [opt(bool)],
   loginHarness: [str],
   // prs
-  listPrs: [id, opt(patch({ includeClosed: bool }))]
+  listPrs: [id, opt(patch({ includeClosed: bool }))],
+  getPrContext: [id, id],
+  openPrSession: [id, id, str, str]
 }
 
 /** Throws unless `name` is an API method and `args` pass its checks (no extra arguments). */

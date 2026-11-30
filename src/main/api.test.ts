@@ -158,3 +158,61 @@ test('moveTask resets failure_bounces when moving to a different column, preserv
   api.moveTask(id1, colB.id, 0)
   expect(db.getTask(id1).failure_bounces).toBe(0)
 })
+
+test('openPrSession reuses the card on second call without spawning a second seed, and passes harness/model', async () => {
+  const db = createDb(':memory:')
+  const boardId = db.createBoard('repo', '/tmp/repo', 'main', 'fake')
+  const colId = db.getBoard(boardId).columns[0].id
+  const startAdhocCalls: Array<{ taskId: number; opts: { harness: string; model: string; permission: string; prompt: string } }> = []
+  let createdTaskId: number | null = null
+
+  const api = createApi({
+    db,
+    harnesses: [fake],
+    runner: {
+      onEnter: () => {},
+      retry: () => {},
+      answer: () => {},
+      stop: () => {},
+      forget: () => {},
+      pump: () => {},
+      startAdhoc: (taskId: number, opts: { harness: string; model: string; permission: string; prompt: string }) => {
+        startAdhocCalls.push({ taskId, opts })
+      }
+    } as never,
+    breakdowns: {} as never,
+    finisher: {} as never,
+    prs: {
+      list: async () => [],
+      getPrContext: async (bId: number, num: number) => {
+        if (createdTaskId !== null) {
+          return { task: db.getTask(createdTaskId), reused: true }
+        }
+        createdTaskId = db.createTask(bId, colId, `PR #${num}`, 'Seed prompt')
+        db.setTaskState(createdTaskId, { pr_number: num, worktree_path: '/tmp/wt/pr-7' })
+        return { task: db.getTask(createdTaskId), seedPrompt: 'Seed prompt', reused: false }
+      }
+    } as never,
+    git: {} as never,
+    openTerminal: async () => {},
+    openExternal: async () => {},
+    pickDirectory: async () => null,
+    probeHarnesses: async () => []
+  })
+
+  const first = await api.openPrSession(boardId, 7, 'fake', 'custom-model')
+  expect(first.reused).toBe(false)
+  expect(first.task.harness).toBe('fake')
+  expect(first.task.model).toBe('custom-model')
+  expect(startAdhocCalls).toEqual([
+    {
+      taskId: first.task.id,
+      opts: { harness: 'fake', model: 'custom-model', permission: 'full', prompt: 'Seed prompt' }
+    }
+  ])
+
+  const second = await api.openPrSession(boardId, 7, 'fake', 'other-model')
+  expect(second.reused).toBe(true)
+  expect(second.task.id).toBe(first.task.id)
+  expect(startAdhocCalls).toHaveLength(1)
+})
