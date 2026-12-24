@@ -1,9 +1,9 @@
+import { OBSERVE_TOOLS } from '../../shared/execution/browserTools'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { isDuplicateObservation, observationDedupeKey } from '../../shared/analytics'
-import { OBSERVE_TOOLS } from '../../shared/browserTools'
+import { isDuplicateObservation, observationDedupeKey } from '../../shared/usage/observations'
 import { pi } from './pi'
 import type { ParsedEvent } from './types'
 

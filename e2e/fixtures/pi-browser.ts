@@ -1,9 +1,9 @@
 import { app, session, WebContentsView } from 'electron'
 import { join } from 'node:path'
-import { createBrowsers } from '../../src/main/browser'
-import { createBrowserMcp } from '../../src/main/browser-mcp'
-import { createBrowserTools } from '../../src/main/browser-tools'
-import { createDb } from '../../src/main/db'
+import { createBrowsers } from '../../src/main/app/browser'
+import { createBrowserMcp } from '../../src/main/app/browser-mcp'
+import { createBrowserTools } from '../../src/main/app/browser-tools'
+import { createDb } from '../../src/main/app/db'
 
 const profile = process.argv[2]
 app.setPath('userData', profile)

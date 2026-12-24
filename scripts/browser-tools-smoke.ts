@@ -8,9 +8,9 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app, session, WebContentsView } from 'electron'
-import { createBrowsers } from '../src/main/browser'
-import { createBrowserTools } from '../src/main/browser-tools'
-import { createDb } from '../src/main/db'
+import { createBrowsers } from '../src/main/app/browser'
+import { createBrowserTools } from '../src/main/app/browser-tools'
+import { createDb } from '../src/main/app/db'
 
 const profile = mkdtempSync(join(tmpdir(), 'baton-browser-tools-'))
 app.setPath('userData', profile)

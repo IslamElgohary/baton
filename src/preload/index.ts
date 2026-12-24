@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { BROWSER_VIEW_CHANNELS, type BrowserViewBridge } from '../shared/browser-view'
+import { BROWSER_VIEW_CHANNELS, type BrowserViewBridge } from '../shared/execution/browser-view'
 
 async function invoke(channel: string, ...args: unknown[]) {
   const r = await ipcRenderer.invoke(channel, ...args)

@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
-import type { SessionBrowser } from '../src/main/session-browser'
-import type { BrowserBinding } from '../src/shared/browserTools'
+import type { SessionBrowser } from '../src/main/execution/session-browser'
+import type { BrowserBinding } from '../src/shared/execution/browserTools'
 import { fake } from './fake-harness'
 
 export const browserHarness = { ...fake, browser: { full: true, read: true } }
